@@ -18,6 +18,9 @@ async def do_auth(message: Message, state: FSMContext) -> Message | None:
     from . import states
     from core import access
 
+    if message.chat.type != "private": # в группе пароль увидят все, а запрос доступа ушёл бы на id группы
+        return None
+
     if access.is_legacy_password_login():
         await state.set_state(states.SystemStates.waiting_for_password)
         return await throw_float_message(

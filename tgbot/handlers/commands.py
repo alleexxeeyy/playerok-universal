@@ -4,7 +4,6 @@ from aiogram.fsm.context import FSMContext
 from packaging.version import Version
 
 from __init__ import VERSION
-from settings import Settings as sett
 from core.utils import restart
 from core.bootreport import set_marker
 from core import access
@@ -19,16 +18,16 @@ router = Router()
 
 @router.message(Command("start"))
 async def handler_start(message: types.Message, state: FSMContext, command: CommandObject):
-    await state.set_state(None)
-
     args = command.args or ""
-    if args.startswith(access.OWNER_PREFIX) and access.claim_owner(message.from_user.id, args[len(access.OWNER_PREFIX):]):
+    private = message.chat.type == "private" # ссылку владельца в группе мог увидеть кто угодно
+    if private and args.startswith(access.OWNER_PREFIX) and access.claim_owner(message.from_user.id, args[len(access.OWNER_PREFIX):]):
+        await state.set_state(None)
         return await open_home(message, state, welcome=True)
     
-    config = sett.get("config")
-    if message.from_user.id not in config["telegram"]["bot"]["signed_users"]:
+    if not access.has_access(message):
         return await do_auth(message, state)
     
+    await state.set_state(None)
     await throw_float_message(
         state=state,
         message=message,
@@ -50,12 +49,10 @@ async def handler_start(message: types.Message, state: FSMContext, command: Comm
 
 @router.message(Command("restart"))
 async def handler_restart(message: types.Message, state: FSMContext):
-    await state.set_state(None)
-    
-    config = sett.get("config")
-    if message.from_user.id not in config["telegram"]["bot"]["signed_users"]:
+    if not access.has_access(message):
         return await do_auth(message, state)
     
+    await state.set_state(None)
     mess = await throw_float_message(
         state=state,
         message=message,

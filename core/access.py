@@ -9,6 +9,8 @@ from data import Data as data, SYSTEM_DATA, OWNER_LINK
 REQUEST_COOLDOWN = 24 * 60 * 60
 CONFIRM_WORD = "подтверждаю"
 OWNER_PREFIX = "owner_"
+PUBLIC_COMMANDS = ("start", "restart")
+PUBLIC_CALLBACKS = ("destroy", "null_answer")
 
 
 def get_signed_users() -> list[int]:
@@ -17,6 +19,35 @@ def get_signed_users() -> list[int]:
 
 def is_signed(user_id: int) -> bool:
     return user_id in get_signed_users()
+
+
+def has_access(event) -> bool:
+    user = getattr(event, "from_user", None)
+    return user is not None and is_signed(user.id)
+
+
+def command_name(text: str | None) -> str | None:
+    if not text or not text.startswith("/"):
+        return None
+    return text.split()[0][1:].split("@")[0]
+
+
+def is_public(event, raw_state: str | None = None) -> bool:
+    # без доступа можно закрыть сообщение в личке, ввести пароль и вызвать /start, /restart или команду плагина — они проверяют доступ сами
+    from aiogram.types import CallbackQuery
+    from tgbot import states
+    from core.modules import get_modules
+
+    if isinstance(event, CallbackQuery):
+        return event.data in PUBLIC_CALLBACKS and event.message is not None and event.message.chat.type == "private"
+    if raw_state is not None:
+        return raw_state == states.SystemStates.waiting_for_password.state
+    command = command_name(event.text)
+    return command in PUBLIC_COMMANDS or command in {module.meta.name for module in get_modules()}
+
+
+def can_pass(event, raw_state: str | None = None) -> bool:
+    return has_access(event) or is_public(event, raw_state)
 
 
 def add_signed_user(user_id: int) -> bool:

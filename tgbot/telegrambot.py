@@ -15,7 +15,7 @@ from core.handlers import call_bot_event
 from core.notify import get_connection
 from utils import normalize_custom_api_url
 
-from . import router as main_router
+from . import router as main_router, denied_router
 from . import templates as templ
 
 
@@ -68,6 +68,7 @@ class TelegramBot:
 
         self.attach_modules(get_modules())
         self.dp.include_router(main_router)
+        self.dp.include_router(denied_router)
 
     def attach_modules(self, modules: list):
         for module in modules:

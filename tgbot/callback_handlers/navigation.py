@@ -6,7 +6,7 @@ from settings import Settings as sett
 
 from .. import templates as templ
 from .. import callback_datas as calls
-from ..helpful import throw_float_message, do_auth
+from ..helpful import throw_float_message
 
 
 router = Router()
@@ -53,10 +53,6 @@ async def callback_menu_navigation(callback: CallbackQuery, callback_data: calls
     await state.set_state(None)
     to = callback_data.to
 
-    config = sett.get("config")
-    if callback.from_user.id not in config["telegram"]["bot"]["signed_users"]:
-        return await do_auth(callback.message, state)
-    
     if to == "default":
         await throw_float_message(
             state, callback.message, templ.menu_text(), templ.menu_kb(), callback

@@ -10,6 +10,7 @@ REQUEST_COOLDOWN = 24 * 60 * 60
 CONFIRM_WORD = "подтверждаю"
 OWNER_PREFIX = "owner_"
 PUBLIC_COMMANDS = ("start", "restart")
+OWNER_COMMANDS = ("restart",)
 PUBLIC_CALLBACKS = ("destroy", "null_answer")
 GROUP_TYPES = ("group", "supergroup")
 TELEGRAM_SERVICE_ID = 777000 # пересылки из привязанного канала: их автор не участник группы
@@ -101,7 +102,7 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
         from tgbot import states, callback_datas as calls
 
         exact = {
-            calls.MenuNavigation(to=to).pack() for to in ("auth", "conn", "withdrawal", "logs", "configs")
+            calls.MenuNavigation(to=to).pack() for to in ("auth", "conn", "withdrawal", "logs", "configs", "updates")
         } | {
             "enter_cookies", "enter_user_agent", "session_cookies", "session_cookies_cancel",
             "enter_pl_proxy", "enter_tg_proxy", "enter_tg_custom_api_url", "enter_requests_timeout",
@@ -113,7 +114,8 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
             "export_main_config", "export_all_configs", "export_full_configs", "make_config_backup",
             "send_config_file", "import_config_keep_secrets", "import_config_take_secrets", "import_config_cancel",
             "send_module_file", "module_check_restart", "reload_module", "switch_module_enabled",
-            "add_signed_user_id", "pick_signed_user"
+            "add_signed_user_id", "pick_signed_user",
+            "restart_bot", "install_update", "switch_updates_auto_update", "switch_updates_notify"
         }
         prefixes = tuple(f"{cls.__prefix__}:" for cls in (
             calls.SignedUsersPagination, calls.DeleteSignedUser, calls.AccessRequest,
@@ -149,7 +151,7 @@ def is_owner_only(event, raw_state: str | None = None) -> bool:
     if isinstance(event, CallbackQuery):
         data = event.data or ""
         return data in exact or data.startswith(prefixes)
-    return raw_state in owner_states
+    return raw_state in owner_states or command_name(getattr(event, "text", None)) in OWNER_COMMANDS
 
 
 def can_pass(event, raw_state: str | None = None) -> bool:

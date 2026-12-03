@@ -91,5 +91,7 @@ async def handler_private_only_command(message: Message):
     if mention and mention.lower() != ((await message.bot.me()).username or "").lower():
         return # команда другому боту в той же группе
     name = access.command_name(message.text)
-    if name in access.private_module_commands():
+    if name in access.OWNER_COMMANDS:
+        await message.reply(templ.group_owner_command_text(name), parse_mode="HTML")
+    elif name in access.private_module_commands():
         await message.reply(templ.group_private_only_command_text(name), parse_mode="HTML")

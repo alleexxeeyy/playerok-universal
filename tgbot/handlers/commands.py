@@ -36,7 +36,7 @@ async def handler_start(message: types.Message, state: FSMContext, command: Comm
     )
 
     from updater import latest_release
-    if latest_release and Version(VERSION) < Version(latest_release["tag_name"]): # GitHub мог не ответить при запуске
+    if latest_release and Version(VERSION) < Version(latest_release["tag_name"]) and access.is_owner(message) and access.is_private(message): # GitHub мог не ответить при запуске; ставит обновление только владелец
         await throw_float_message(
             state=state,
             message=message,

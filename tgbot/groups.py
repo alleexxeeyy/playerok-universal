@@ -27,6 +27,15 @@ async def is_bot_admin(bot: Bot, chat_id: int) -> bool:
         return False
 
 
+async def is_open_discussion(bot: Bot, chat_id: int) -> bool:
+    # обсуждение канала: комментировать посты могут и не участники группы
+    try:
+        chat = await bot.get_chat(chat_id)
+    except Exception:
+        return True
+    return bool(chat.linked_chat_id) and not chat.join_to_send_messages
+
+
 async def send(bot: Bot, chat_id: int, text: str, kb=None):
     try:
         return await bot.send_message(chat_id=chat_id, text=text, reply_markup=kb, parse_mode="HTML")
@@ -55,8 +64,9 @@ async def on_bot_joined(event: ChatMemberUpdated, bot: Bot):
     chat, user = event.chat, event.from_user
 
     await asyncio.sleep(MIGRATION_GRACE)
-    if access.is_signed_chat(chat.id):
+    if access.is_recently_migrated(chat.id):
         return
+    access.revoke_chat(chat.id) # доверие, оставшееся с прошлого раза (выгнали, пока бот был выключен), заново не включаем
     if user.id == ANONYMOUS_ADMIN_ID:
         await send(bot, chat.id, templ.group_anonymous_text())
         return await drop_group(bot, chat.id)
@@ -93,8 +103,11 @@ async def callback_group_trust(callback: CallbackQuery, bot: Bot):
         return await answer_callback(bot, callback)
     if message.chat.username:
         return await notify(callback, "🔓 Группа стала публичной — сделайте её закрытой, тогда доступ можно будет открыть", alert=True)
+    if await is_open_discussion(bot, message.chat.id):
+        return await notify(callback, "💬 Это обсуждение канала, писать сюда могут и не участники. Разрешите писать только участникам в настройках группы и нажмите ещё раз", alert=True)
 
-    access.add_signed_chat(message.chat.id, message.chat.title or str(message.chat.id), callback.from_user.id)
+    if not access.add_signed_chat(message.chat.id, message.chat.title or str(message.chat.id), callback.from_user.id):
+        return await notify(callback, "✅ Доступ уже открыт")
     await message.edit_text(
         text=templ.group_trusted_text(await is_bot_admin(bot, message.chat.id)),
         reply_markup=templ.group_trusted_kb(),
@@ -112,7 +125,7 @@ async def callback_group_notify(callback: CallbackQuery, bot: Bot):
         return await notify(callback, "Сначала откройте доступ участникам", alert=True)
 
     config = sett.get("config")
-    config["playerok"]["notifications"]["chat_id"] = message.chat.id
+    config["playerok"]["notifications"]["chat_id"] = str(message.chat.id) # в конфиге строка: restore_config откатит int на дефолт
     sett.set("config", config)
     await message.edit_text(text=templ.group_notify_text(), parse_mode="HTML")
     await notify(callback, "📢 Уведомления теперь приходят сюда")

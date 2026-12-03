@@ -13,6 +13,41 @@ from .helpful import notify, do_auth
 from . import templates as templ
 
 
+class StaleMenu(BaseException): # не Exception: хендлеры ловят Exception и показали бы его как ошибку
+    pass
+
+
+class MenuState(FSMContext):
+    # в группе стейт общий: сделка, товар, чат в нём — от последнего открытого меню, а не от того, где нажали кнопку
+    def __init__(self, state: FSMContext, fresh: bool):
+        super().__init__(storage=state.storage, key=state.key)
+        self.fresh = fresh
+
+    async def get_data(self):
+        if not self.fresh:
+            raise StaleMenu
+        return await super().get_data()
+
+    async def get_value(self, key, default=None):
+        if not self.fresh:
+            raise StaleMenu
+        return await super().get_value(key, default)
+
+
+async def stale_menu_guard(handler, callback: CallbackQuery, data: dict):
+    state = data.get("state")
+    if state is None or access.is_private(callback) or access.is_menu_entry(callback.data):
+        return await handler(callback, data)
+    accent_id = (await state.get_data()).get("accent_message_id")
+    data["state"] = MenuState(state, accent_id is None or callback.message.message_id == accent_id)
+    try:
+        return await handler(callback, data)
+    except StaleMenu:
+        await notify(callback, "🔄 Это меню устарело: другой участник уже открыл другое. Откройте раздел заново", alert=True)
+
+
+callback_handlers_router.callback_query.middleware(stale_menu_guard)
+
 router = Router()
 router.callback_query.filter(access.can_pass) # один рубеж на ядро и плагины: callback_data подделывается, а у удалённого юзера остаются старые меню
 router.message.filter(access.can_pass)

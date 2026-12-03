@@ -35,16 +35,18 @@ def is_signed_chat(chat_id) -> bool:
     return any(chat["id"] == chat_id for chat in get_signed_chats())
 
 
-def event_chat(event):
+def event_chat(event, accessible_only: bool = False):
     from aiogram.types import CallbackQuery, Message
 
     if isinstance(event, CallbackQuery):
-        return event.message.chat if isinstance(event.message, Message) else None # старое недоступное сообщение не считаем чатом группы
+        if event.message is None or (accessible_only and not isinstance(event.message, Message)):
+            return None
+        return event.message.chat
     return getattr(event, "chat", None)
 
 
 def is_private(event) -> bool:
-    chat = event_chat(event)
+    chat = event_chat(event) # у недоступного старого сообщения чат всё равно приходит от Telegram — личку по нему узнаём
     return chat is not None and chat.type == "private"
 
 
@@ -66,7 +68,7 @@ def has_access(event) -> bool:
         return True
     if user.id == TELEGRAM_SERVICE_ID or getattr(event, "is_automatic_forward", None):
         return False
-    return is_trusted_chat(event_chat(event)) # участник доверенной группы — только внутри неё
+    return is_trusted_chat(event_chat(event, accessible_only=True)) # участник доверенной группы — только внутри неё
 
 
 def command_name(text: str | None) -> str | None:
@@ -156,6 +158,25 @@ def can_pass(event, raw_state: str | None = None) -> bool:
     return has_access(event) or is_public(event, raw_state)
 
 
+_menu_entry = None
+
+
+def is_menu_entry(data: str | None) -> bool:
+    # кнопки, которые сами несут, что открыть (раздел, страница, id из уведомления), — не зависят от стейта и работают с любого меню
+    global _menu_entry
+    if _menu_entry is None:
+        from aiogram.filters.callback_data import CallbackData
+        from tgbot import callback_datas as calls
+
+        classes = [
+            cls for name, cls in vars(calls).items()
+            if isinstance(cls, type) and issubclass(cls, CallbackData) and cls is not CallbackData
+            and (name.endswith(("Pagination", "Page", "Navigation")) or name in ("RememberChatId", "RememberDealId", "PageEnter", "PageBack"))
+        ]
+        _menu_entry = tuple(f"{cls.__prefix__}:" for cls in classes)
+    return bool(data) and (data in PUBLIC_CALLBACKS or data.startswith(_menu_entry))
+
+
 def private_module_commands() -> set[str]:
     from core.modules import get_modules
     return {module.meta.name for module in get_modules() if not module.meta.group_access}
@@ -186,6 +207,10 @@ def revoke_chat(chat_id: int) -> bool:
     return len(left) != len(chats)
 
 
+def is_recently_migrated(chat_id: int, window: int = 120) -> bool:
+    return any(chat["id"] == chat_id and time.time() - chat.get("migrated_at", 0) < window for chat in get_signed_chats())
+
+
 def chats_added_by(user_id: int) -> list[int]:
     return [chat["id"] for chat in get_signed_chats() if chat.get("added_by") == user_id]
 
@@ -202,11 +227,12 @@ def migrate_chat(old_id: int, new_id: int) -> bool:
             for chat in chats:
                 if chat["id"] == old_id:
                     chat["id"] = new_id
+                    chat["migrated_at"] = time.time() # вступление в новый чат может прийти от не-владельца — это не повод выходить
         config["telegram"]["bot"]["signed_chats"] = chats
         changed = True
     notifications = config["playerok"]["notifications"]
     if str(notifications["chat_id"]) == str(old_id):
-        notifications["chat_id"] = new_id
+        notifications["chat_id"] = str(new_id) # в конфиге строка: restore_config откатит int на дефолт
         changed = True
     if changed:
         sett.set("config", config)

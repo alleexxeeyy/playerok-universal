@@ -11,7 +11,7 @@ import queue
 import logging
 import requests
 from html import escape
-from threading import Thread
+from threading import Thread, Lock
 from urllib.parse import urlparse, unquote, quote
 from logging import getLogger
 from colorama import Fore
@@ -176,12 +176,14 @@ def is_cookies_valid(cookie_str: str) -> bool:
 
     for part in parts:
         part = part.strip()
+        if not part: # Header String часто копируют с ";" в конце
+            continue
         if "=" not in part:
             return False
 
         key, value = part.split("=", 1)
 
-        if not key or not value:
+        if not key.strip():
             return False
 
     return True
@@ -202,13 +204,7 @@ def is_token_valid(token: str) -> bool:
 
 def is_pl_account_working() -> tuple[bool, str]:
     try:
-        config = sett.get("config")
-        Account(
-            cookies=config["playerok"]["api"]["cookies"],
-            user_agent=config["playerok"]["api"]["user_agent"],
-            requests_timeout=config["playerok"]["api"]["requests_timeout"],
-            proxy=config["playerok"]["api"]["proxy"] or None
-        ).get()
+        create_pl_account().get()
         return True, ""
     except BotCheckDetectedException:
         return False, "Бот-проверка заметила подозрительную активность при подключении к аккаунту Playerok. Чтобы продолжить работу, вам нужно указать актуальные Cookie-данные вашего авторизованного Playerok аккаунта."
@@ -218,13 +214,7 @@ def is_pl_account_working() -> tuple[bool, str]:
 
 def is_pl_account_banned() -> bool:
     try:
-        config = sett.get("config")
-        acc = Account(
-            cookies=config["playerok"]["api"]["cookies"],
-            user_agent=config["playerok"]["api"]["user_agent"],
-            requests_timeout=config["playerok"]["api"]["requests_timeout"],
-            proxy=config["playerok"]["api"]["proxy"] or None
-        ).get()
+        acc = create_pl_account().get()
         return acc.profile.is_blocked
     except:
         return False
@@ -640,7 +630,96 @@ def check_cookies(str_cookies: str) -> bool:
         c.split("=", 1)[0].strip(): c.split("=", 1)[1].strip() for c
         in str_cookies.split(";") if c.strip() and "=" in c
     }
-    return "token" in cookies and is_token_valid(cookies["token"])
+    # при входе по новой схеме Playerok хватит и refresh: access бот получит сам
+    return any(is_token_valid(cookies[name]) for name in ("token", "refresh") if cookies.get(name))
+
+
+_pl_cookies_lock = Lock()
+_pl_cookies_base: str | None = None # строка кук, с которой работает Account: заменять в конфиге можно только её
+
+
+def save_pl_cookies(cookies: dict[str, str]):
+    # Playerok продлил сессию и выдал новые токены — сохраняем, иначе после перезапуска бот начнёт со старых
+    global _pl_cookies_base
+    try:
+        str_cookies = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        with _pl_cookies_lock:
+            config = sett.get("config")
+            current = config["playerok"]["api"]["cookies"]
+            if current != str_cookies and _pl_cookies_base is not None and current != _pl_cookies_base:
+                return # пока бот работал, куки поменяли в Telegram — свои, от прошлой сессии, поверх не пишем
+            _pl_cookies_base = str_cookies
+            if current == str_cookies:
+                return
+
+            from plbot.playerokbot import get_playerok_bot
+            plbot = get_playerok_bot()
+            if plbot and hasattr(plbot, "config"): # сначала снимок: bump_items пишет конфиг им целиком
+                plbot.config["playerok"]["api"]["cookies"] = str_cookies
+            config["playerok"]["api"]["cookies"] = str_cookies
+            sett.set("config", config)
+    except Exception as e:
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось сохранить обновлённые Cookie-данные Playerok: {Fore.WHITE}{e}")
+
+
+_session_ended_lock = Lock()
+_session_ended_for: str | None = None
+
+
+def notify_pl_session_ended():
+    # при запуске про куки и так скажет режим настройки — здесь только когда бот уже работает
+    global _session_ended_for
+    try:
+        from core import startup
+        from core.console import log_panel
+        from plbot.playerokbot import get_playerok_bot
+
+        if startup.is_setup_mode() or not getattr(get_playerok_bot(), "account", None):
+            return
+
+        cookies = sett.get("config")["playerok"]["api"]["cookies"]
+        with _session_ended_lock:
+            if _session_ended_for == cookies:
+                return
+            _session_ended_for = cookies
+
+        log_panel(
+            logger, "▲ Сессия Playerok закончилась",
+            body="Playerok больше не принимает Cookie-данные бота — скорее всего, из аккаунта вышли на сайте.\n"
+                 f"{Fore.LIGHTWHITE_EX}Пришлите свежие в Telegram боте — после этого бот перезапустится сам.",
+            level=logging.WARNING, color="red"
+        )
+        # рассылка — в своём потоке: недоступный Telegram не должен держать поток, который работает с Playerok
+        Thread(target=_send_session_ended, args=(cookies,), daemon=True).start()
+    except Exception as e:
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось сообщить о закончившейся сессии Playerok: {Fore.WHITE}{e}")
+
+
+def _send_session_ended(cookies: str):
+    global _session_ended_for
+    from core import notify
+    from tgbot import templates as templ
+
+    sent = [notify.send_message(user_id, templ.session_ended_text(), templ.session_ended_kb()) for user_id in notify.signed_users()]
+    if not any(sent):
+        with _session_ended_lock: # никому не дошло — повторим при следующей проверке аккаунта
+            if _session_ended_for == cookies:
+                _session_ended_for = None
+
+
+def create_pl_account() -> Account:
+    global _pl_cookies_base
+    api = sett.get("config")["playerok"]["api"]
+    with _pl_cookies_lock:
+        _pl_cookies_base = api["cookies"]
+    return Account(
+        cookies=api["cookies"],
+        user_agent=api["user_agent"],
+        requests_timeout=api["requests_timeout"],
+        proxy=api["proxy"] or None,
+        on_cookies_update=save_pl_cookies,
+        on_session_ended=notify_pl_session_ended
+    )
 
 
 def mask_proxy(proxy: str) -> str:
@@ -939,12 +1018,7 @@ def diagnose_playerok() -> dict | None:
 
     # запросы к Playerok сами повторяются на 429/5xx с паузами до 2 минут — ограничиваем общее время проверки
     try:
-        account = _run_with_timeout(lambda: Account(
-            cookies=api["cookies"],
-            user_agent=api["user_agent"],
-            requests_timeout=api["requests_timeout"],
-            proxy=api["proxy"] or None
-        ).get(), DIAGNOSE_TIMEOUT)
+        account = _run_with_timeout(lambda: create_pl_account().get(), DIAGNOSE_TIMEOUT)
     except FutureTimeout:
         return {"code": "server", "text": f"Playerok не ответил за {DIAGNOSE_TIMEOUT} сек", "transient": True}
     except UnauthorizedError:

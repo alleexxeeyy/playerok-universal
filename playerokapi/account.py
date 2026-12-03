@@ -2,11 +2,14 @@ from __future__ import annotations
 from typing import *
 from logging import getLogger
 from typing import Literal
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from threading import RLock
 
 import json
 import os
+import time
+import base64
 import tempfile
 import shutil
 import uuid
@@ -28,10 +31,60 @@ from .misc import (
 
 logger = getLogger("playerokapi")
 
+AUTH_COOKIES = ("token", "access", "refresh")
+REFRESH_URL = "https://sapi.playerok.com/auth/v1/auth/refresh"
+REFRESH_AHEAD = 60 # продлеваем сессию заранее, как браузер — за минуту до истечения access
+REFRESH_COOLDOWN = 30
+REFRESH_MIN_INTERVAL = 15 # только что продлили, а Playerok всё равно не пускает — дело не в токене
+SESSION_ENDED_BLOCK = 600
+
 
 def get_account() -> Account | None:
     if hasattr(Account, "instance"):
         return getattr(Account, "instance")
+
+
+def _jwt_claims(token: str | None) -> dict:
+    try:
+        payload = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except Exception:
+        return {}
+
+
+def _is_expired_cookie(value: str, attrs: list[str]) -> bool:
+    if not value:
+        return True
+    for attr in attrs:
+        key, _, val = attr.partition("=")
+        key = key.strip().lower()
+        try:
+            if key == "max-age" and int(val.strip()) <= 0:
+                return True
+            if key == "expires":
+                expires = parsedate_to_datetime(val.strip())
+                if expires.tzinfo is None: # дату с "-0000" разбирает без таймзоны
+                    expires = expires.replace(tzinfo=timezone.utc)
+                if expires <= datetime.now(timezone.utc):
+                    return True
+        except Exception:
+            pass
+    return False
+
+
+def _auth_set_cookies(resp) -> dict[str, str | None]:
+    # None — Playerok удалил куку
+    cookies = {}
+    try: headers = [v for k, v in resp.headers.multi_items() if k.lower() == "set-cookie"]
+    except Exception: return cookies
+
+    for header in headers:
+        pair, *attrs = header.split(";")
+        name, _, value = pair.partition("=")
+        name, value = name.strip(), value.strip()
+        if name in AUTH_COOKIES:
+            cookies[name] = None if _is_expired_cookie(value, attrs) else value
+    return cookies
 
 
 class Account:
@@ -61,6 +114,13 @@ class Account:
 
     :param requests_timeout: Таймаут ожидания ответов на запросы.
     :type requests_timeout: `int`
+
+    :param on_cookies_update: Функция, которую API вызывает со всеми куки-данными, когда Playerok их обновил (например, продлил сессию), _опционально_.
+                \n Новые куки стоит сохранять: после перезапуска со старыми придётся лишний раз продлевать сессию.
+    :type on_cookies_update: `Callable[[dict[str, str]], None]` or `None`
+
+    :param on_session_ended: Функция, которую API вызывает, когда Playerok отказал в продлении сессии (например, из аккаунта вышли в браузере), _опционально_.
+    :type on_session_ended: `Callable[[], None]` or `None`
     """
     def __new__(cls, *args, **kwargs) -> Account:
         if not hasattr(cls, "instance"):
@@ -75,6 +135,8 @@ class Account:
         user_agent: str = "", 
         proxy: str = None, 
         requests_timeout: int = 15,
+        on_cookies_update: Callable[[dict[str, str]], None] | None = None,
+        on_session_ended: Callable[[], None] | None = None,
         **kwargs
     ):
         if not any((token, cookies)):
@@ -86,12 +148,12 @@ class Account:
         self.ddg5 = ddg5
         """Cookie для обхода защиты DDoS-Guard."""
 
-        self.cookies = cookies
+        self.cookies = dict(cookies) if isinstance(cookies, dict) else cookies
         """Куки-данные авторизованного аккаунта."""
         
         if isinstance(cookies, str):
             self.cookies = {
-                c.split("=")[0].strip(): c.split("=")[1].strip() for c
+                c.split("=", 1)[0].strip(): c.split("=", 1)[1].strip() for c
                 in cookies.split(";") if c.strip() and "=" in c
             }
 
@@ -150,13 +212,37 @@ class Account:
         self._is_initiated = False
         """Инициализирован ли аккаунт. """
 
+        # аккаунт — синглтон: повторный Account(...) без колбэков их не сбрасывает
+        if on_cookies_update is not None or not hasattr(self, "on_cookies_update"):
+            self.on_cookies_update = on_cookies_update
+            """Колбэк, получающий куки-данные после того, как Playerok их обновил."""
+        if on_session_ended is not None or not hasattr(self, "on_session_ended"):
+            self.on_session_ended = on_session_ended
+            """Колбэк, который вызывается, когда Playerok отказал в продлении сессии."""
+
+        if not hasattr(self, "_auth_lock"):
+            self._auth_lock = RLock()
+            self._callback_lock = RLock()
+            self._auth_generation = 0
+            self._cookies_version = 0
+            self._notified_version = 0
+            self._refreshed_at = 0.0
+        auth_key = (self.cookies.get("token"), self.cookies.get("refresh"))
+        if getattr(self, "_auth_key", None) != auth_key:
+            # куки другие — то, что знали о прошлой сессии (отказ в продлении, паузы), к ним не относится
+            self._auth_key = auth_key
+            self._refresh_blocked_until = 0.0
+            self._refresh_retry_at = 0.0
+        self._access_expires_at = _jwt_claims(self.cookies.get("access")).get("exp")
+
         self._cert_path = os.path.join(os.path.dirname(__file__), "cacert.pem")
         self._tmp_cert_path = os.path.join(tempfile.gettempdir(), "cacert.pem")
         shutil.copyfile(self._cert_path, self._tmp_cert_path)
 
         self.__tls_requests = None
         self.__curl_session = None
-        self.__request_lock = RLock()
+        if not hasattr(self, "_Account__request_lock"): # поток, который сейчас шлёт запрос, держит именно этот лок
+            self.__request_lock = RLock()
 
         self._refresh_clients()
 
@@ -175,6 +261,181 @@ class Account:
             proxy=self.__proxy_string,
             verify=self._tmp_cert_path
         )
+
+    def _cookie_header(self) -> str:
+        return "; ".join([f"{k}={v}" for k, v in self.cookies.items()])
+
+    def _refresh_token(self) -> str | None:
+        if self.cookies.get("refresh"):
+            return self.cookies["refresh"]
+        # в новой схеме Playerok token совпадает с refresh — выручает, если скопировали только его
+        claims = _jwt_claims(self.cookies.get("token"))
+        if claims.get("sid") and claims.get("type") != "access":
+            return self.cookies["token"]
+        return None
+
+    def _absorb_cookies(self, resp) -> bool:
+        # колбэк здесь не зовём: вызывающий сделает это сам через _notify_cookies_update, когда отпустит _auth_lock
+        new = _auth_set_cookies(resp)
+        if not new:
+            return False
+
+        with self._auth_lock:
+            cookies = dict(self.cookies)
+            for name, value in new.items():
+                if value is None:
+                    cookies.pop(name, None)
+                # ответ, ушедший до продления сессии, не должен откатить токен на старый
+                elif _jwt_claims(value).get("iat", 0) >= _jwt_claims(cookies.get(name)).get("iat", 0):
+                    cookies[name] = value
+            if cookies == self.cookies:
+                return False
+
+            # новый словарь целиком: другие потоки в это время могут собирать из старого заголовок cookie
+            self.cookies = cookies
+            self._auth_key = (cookies.get("token"), cookies.get("refresh"))
+            if "access" in new:
+                self._access_expires_at = _jwt_claims(cookies.get("access")).get("exp")
+            if new.get("refresh") or new.get("token"):
+                self._refresh_blocked_until = 0.0
+            self._cookies_version += 1
+        return True
+
+    def _notify_cookies_update(self):
+        if not self.on_cookies_update:
+            return
+        # колбэк зовём вне _auth_lock (он может писать файлы и ждать свои локи) и не отдаём ему куки старее уже отданных
+        with self._callback_lock:
+            version, cookies = self._cookies_version, self.cookies
+            if version <= self._notified_version:
+                return
+            self._notified_version = version
+            try: self.on_cookies_update(dict(cookies))
+            except Exception: logger.debug(f"Ошибка в on_cookies_update: {traceback.format_exc()}")
+
+    def _drop_jar_auth_cookies(self):
+        # curl_cffi шлёт куки из своего хранилища отдельным заголовком — токены оттуда шли бы дублями наших
+        try:
+            jar = self.__curl_session.cookies.jar
+            for c in list(jar):
+                if c.name in AUTH_COOKIES:
+                    jar.clear(c.domain, c.path, c.name)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _is_unauthenticated(data: dict) -> bool:
+        if not isinstance(data, dict):
+            return False
+        errors = data.get("errors") or []
+        if any(isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "UNAUTHENTICATED" for e in errors):
+            return True
+        # так Playerok отвечает на viewer, если токен не принят
+        result = data.get("data")
+        return not errors and isinstance(result, dict) and "viewer" in result and result["viewer"] is None
+
+    def _post_refresh(self, refresh: str):
+        headers = {
+            "accept": "*/*",
+            "accept-language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+            "cookie": "; ".join([f"{k}={v}" for k, v in {**self.cookies, "refresh": refresh}.items()]),
+            "origin": "https://playerok.com",
+            "referer": "https://playerok.com/",
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "same-site",
+            "user-agent": self.user_agent
+        }
+        with self.__request_lock:
+            r = self.__curl_session.post(REFRESH_URL, headers=headers, timeout=self.requests_timeout)
+            self._drop_jar_auth_cookies()
+        return r
+
+    def refresh_session(self, generation: int | None = None) -> str:
+        """
+        Продлевает сессию аккаунта: получает от Playerok новые access/refresh токены и обновляет куки-данные.\n
+        Вызывается сама, когда это нужно. Работает только для входов по новой схеме Playerok (в куках есть `refresh`).
+
+        :param generation: Поколение сессии, которое видел вызывающий. Если сессию с тех пор уже продлили, повторно не продлевается, _опционально_.
+        :type generation: `int` or `None`
+
+        :return: Результат: `refreshed` — продлена, `session-ended` — Playerok отказал (из аккаунта вышли),
+            `no-refresh-session` — сессию нельзя продлевать (старый вход), `not-applicable` — продлевать нечем, `failed` — не удалось, попробуем позже.
+        :rtype: `str`
+        """
+
+        with self._auth_lock:
+            if generation is not None and generation != self._auth_generation:
+                return "refreshed"
+
+            refresh = self._refresh_token()
+            if not refresh or time.time() < self._refresh_blocked_until:
+                return "not-applicable"
+            if time.time() < self._refresh_retry_at or time.time() - self._refreshed_at < REFRESH_MIN_INTERVAL:
+                return "failed"
+
+            try:
+                r = self._post_refresh(refresh)
+                if r.status_code == 401 and r.headers.get("X-Auth-Refresh") != "skip":
+                    time.sleep(1) # прежде чем решить, что из аккаунта вышли, переспрашиваем — вдруг сбой
+                    r = self._post_refresh(refresh)
+            except Exception as e:
+                logger.debug(f"Не удалось продлить сессию: {str(e).strip() or traceback.format_exc()}")
+                self._refresh_retry_at = time.time() + REFRESH_COOLDOWN
+                return "failed"
+
+            if r.status_code == 204:
+                if "refresh" not in self.cookies:
+                    self.cookies = {**self.cookies, "refresh": refresh}
+                self._absorb_cookies(r)
+                self._refresh_blocked_until = 0.0
+                self._refreshed_at = time.time()
+                self._auth_generation += 1
+                try:
+                    # срок по часам Playerok переводим в свои: локальное время может спешить или отставать
+                    ttl = float(r.headers.get("X-Auth-Access-Expires-At")) - parsedate_to_datetime(r.headers.get("Date")).timestamp()
+                    self._access_expires_at = time.time() + ttl
+                except Exception:
+                    self._access_expires_at = _jwt_claims(self.cookies.get("access")).get("exp") or time.time() + 600
+                logger.debug("Сессия Playerok продлена")
+                status = "refreshed"
+
+            elif r.status_code != 401:
+                logger.debug(f"Не удалось продлить сессию: код ответа {r.status_code}")
+                self._refresh_retry_at = time.time() + REFRESH_COOLDOWN
+                return "failed"
+            elif r.headers.get("X-Auth-Refresh") == "skip":
+                status = "no-refresh-session"
+                self._refresh_blocked_until = float("inf")
+            else:
+                status = "session-ended"
+                self._refresh_blocked_until = time.time() + SESSION_ENDED_BLOCK
+
+        if status == "refreshed":
+            self._notify_cookies_update()
+            return status
+
+        logger.debug(f"Playerok не продлил сессию: {status}")
+        if status == "session-ended" and self.on_session_ended:
+            try: self.on_session_ended()
+            except Exception: logger.debug(f"Ошибка в on_session_ended: {traceback.format_exc()}")
+        return status
+
+    def ensure_fresh_access(self) -> bool:
+        """
+        Заранее продлевает сессию, если access-токен истёк или вот-вот истечёт.\n
+        Вызывается сама перед каждым запросом.
+
+        :return: Продлена ли сессия сейчас.
+        :rtype: `bool`
+        """
+
+        if not self.cookies.get("refresh") or time.time() < self._refresh_blocked_until:
+            return False
+        expires_at = self._access_expires_at
+        if expires_at is not None and expires_at - time.time() > REFRESH_AHEAD:
+            return False
+        return self.refresh_session(self._auth_generation) == "refreshed"
 
     def request(
         self, 
@@ -210,6 +471,9 @@ class Account:
             x_gql_op = payload.get("operationName", "viewer")
         except: 
             x_gql_op = "viewer"
+
+        self.ensure_fresh_access()
+        auth_generation = self._auth_generation
         
         _headers = {
             "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
@@ -218,7 +482,7 @@ class Account:
             "apollo-require-preflight": "true",
             "apollographql-client-name": "web",
             "content-type": "application/json",
-            "cookie": "; ".join([f"{k}={v}" for k, v in self.cookies.items()]),
+            "cookie": self._cookie_header(),
             "priority": "u=1, i",
             "origin": "https://playerok.com",
             "referer": "https://playerok.com/",
@@ -289,22 +553,28 @@ class Account:
             "Cloudflare Ray ID"
         ]
         
-        with self.__request_lock:
-            resp = make_req()
-        if any(sig in resp.text for sig in sigs):
-            raise BotCheckDetectedException()
+        def send():
+            with self.__request_lock:
+                r = make_req()
+                self._drop_jar_auth_cookies()
+            if any(sig in r.text for sig in sigs):
+                raise BotCheckDetectedException()
+            if self._absorb_cookies(r):
+                self._notify_cookies_update()
 
-        # cookie_headers = {
-        #     v.split("=")[0]: v.split("=")[1].split(";")[0] 
-        #     for k, v in resp.headers.multi_items() if k.lower() == "set-cookie"
-        # }
-        # for k, v in cookie_headers.items():
-        #     self.cookies[k] = v
-        
-        json = {}
-        try: json = resp.json()
-        except: pass
-        
+            data = {}
+            try: data = r.json()
+            except: pass
+            return r, data
+
+        resp, json = send()
+
+        # access истёк или Playerok отозвал токен — продлеваем сессию и повторяем запрос
+        # (файлы повторно не шлём: их потоки уже прочитаны — но сессию продлеваем для следующих запросов)
+        if self._is_unauthenticated(json) and self.refresh_session(auth_generation) == "refreshed" and not files:
+            headers["cookie"] = self._cookie_header()
+            resp, json = send()
+
         if "errors" in json:
             raise RequestPlayerokError(resp)
 

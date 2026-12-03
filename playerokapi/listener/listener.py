@@ -539,7 +539,6 @@ class EventListener:
             "origin": "https://playerok.com",
             "pragma": "no-cache",
             "sec-websocket-extensions": "permessage-deflate; client_max_window_bits",
-            "cookie": "; ".join([f"{k}={v}" for k, v in self.account.cookies.items()]),
             "user-agent": self.account.user_agent
         }
 
@@ -582,6 +581,10 @@ class EventListener:
             connected_at = time.time()
             self._ws_gen += 1
             try:
+                # куки берём заново на каждое подключение: Playerok продлевает сессию и меняет токены
+                self.account.ensure_fresh_access()
+                headers["cookie"] = "; ".join([f"{k}={v}" for k, v in self.account.cookies.items()])
+
                 self.ws = websocket.WebSocket(
                     sslopt={"ca_certs": self.account._tmp_cert_path}
                 )

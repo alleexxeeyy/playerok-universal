@@ -40,10 +40,10 @@ class ActionsStates(StatesGroup):
 
 class SettingsStates(StatesGroup):
     waiting_for_cookies = State()
+    waiting_for_session_cookies = State()
     waiting_for_user_agent = State()
 
     waiting_for_requests_timeout = State()
-    waiting_for_listener_requests_delay = State()
     waiting_for_pl_proxy = State()
     waiting_for_tg_proxy = State()
     waiting_for_tg_custom_api_url = State()

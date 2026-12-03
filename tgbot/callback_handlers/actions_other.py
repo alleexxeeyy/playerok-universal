@@ -747,8 +747,12 @@ async def callback_clean_pl_proxy(callback: CallbackQuery, state: FSMContext):
     config["playerok"]["api"]["proxy"] = ""
     sett.set("config", config)
     
-    return await callback_menu_navigation(
-        callback, calls.MenuNavigation(to="conn"), state
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.conn_float_text("✅ <b>Прокси для Playerok</b> убран" + templ.RESTART_NOTE),
+        reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
     )
 
 
@@ -760,8 +764,12 @@ async def callback_clean_tg_proxy(callback: CallbackQuery, state: FSMContext):
     config["telegram"]["api"]["proxy"] = ""
     sett.set("config", config)
     
-    return await callback_menu_navigation(
-        callback, calls.MenuNavigation(to="conn"), state
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.conn_float_text("✅ <b>Прокси для Telegram</b> убран" + templ.RESTART_NOTE),
+        reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
     )
 
 
@@ -773,8 +781,12 @@ async def callback_clean_tg_custom_api_url(callback: CallbackQuery, state: FSMCo
     config["telegram"]["api"]["custom_api_url"] = ""
     sett.set("config", config)
 
-    return await callback_menu_navigation(
-        callback, calls.MenuNavigation(to="conn"), state
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.conn_float_text("✅ <b>Кастомный URL Telegram API</b> убран" + templ.RESTART_NOTE),
+        reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
     )
 
 
@@ -1328,7 +1340,7 @@ async def callback_module_check_action(callback: CallbackQuery, callback_data: c
         )
 
 
-@router.callback_query(F.data == "module_check_restart")
+@router.callback_query(F.data.in_({"module_check_restart", "restart_bot"}))
 async def callback_module_check_restart(callback: CallbackQuery, state: FSMContext):
     from core.utils import restart
     from core.bootreport import set_marker

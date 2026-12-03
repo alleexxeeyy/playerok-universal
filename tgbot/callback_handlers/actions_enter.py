@@ -84,7 +84,8 @@ async def callback_enter_cookies(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.SettingsStates.waiting_for_cookies)
     
     config = sett.get("config")
-    cookies = config["playerok"]["api"]["cookies"] or "❌ Не задано"
+    cookies = config["playerok"]["api"]["cookies"]
+    cookies = cookies[:30] + "*" * 10 if cookies else "❌ Не задано" # целиком куки — это доступ к аккаунту
     
     await throw_float_message(
         state=state,
@@ -94,6 +95,34 @@ async def callback_enter_cookies(callback: CallbackQuery, state: FSMContext):
             f"\n\n・ <b>Текущие:</b> <blockquote>{cookies}</blockquote>"
         ),
         reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
+    )
+
+
+@router.callback_query(F.data == "session_cookies")
+async def callback_session_cookies(callback: CallbackQuery, state: FSMContext):
+    from core.access import is_signed
+    if not is_signed(callback.from_user.id):
+        return await answer_callback(callback.bot, callback)
+
+    await state.set_state(states.SettingsStates.waiting_for_session_cookies)
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.setup_cookies_text(),
+        reply_markup=templ.session_cookies_kb(),
+        callback=callback
+    )
+
+
+@router.callback_query(F.data == "session_cookies_cancel")
+async def callback_session_cookies_cancel(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(None)
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.session_ended_text(),
+        reply_markup=templ.session_ended_kb(),
+        callback=callback
     )
 
 

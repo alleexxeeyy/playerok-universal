@@ -219,7 +219,7 @@ async def handler_setup_cookies(message: types.Message, state: FSMContext):
     if not check_cookies(str_cookies):
         return await ask_cookies(
             message, state,
-            error="❌ Это не похоже на Cookie-данные Playerok — нужен формат Header String, в нём обязательно есть token=..."
+            error="❌ Это не похоже на Cookie-данные Playerok — нужен формат Header String, в нём есть token=... или refresh=..."
         )
 
     _set_api("cookies", str_cookies)

@@ -18,6 +18,18 @@ def back_kb(cb: str):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+# куки, User Agent, прокси, таймаут, подключение к Telegram бот читает только при запуске
+RESTART_NOTE = "\n\n❗ Изменения вступят в силу после перезапуска бота"
+
+
+def restart_offer_kb(back_cb: str):
+    rows = [
+        [InlineKeyboardButton(text="🔄 Перезапустить сейчас", callback_data="restart_bot")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data=back_cb)]
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def confirm_kb(confirm_cb: str, cancel_cb: str):
     rows = [[
         InlineKeyboardButton(text="✅ Подтвердить", callback_data=confirm_cb),

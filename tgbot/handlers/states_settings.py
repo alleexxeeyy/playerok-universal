@@ -4,6 +4,7 @@ from html import escape
 from logging import getLogger
 from aiogram import types, Router, Bot, F
 from aiogram.fsm.context import FSMContext
+from aiogram.dispatcher.event.bases import SkipHandler
 
 from settings import Settings as sett
 from core.configs import (
@@ -29,11 +30,12 @@ from core.modules import (
 from .. import templates as templ
 from .. import states
 from .. import callback_datas as calls
-from ..helpful import throw_float_message, show_module_checks
+from ..helpful import throw_float_message, show_module_checks, extract_lines
 
+from core.utils import restart
+from core.bootreport import set_marker
 from utils import (
-    is_cookies_valid,
-    is_token_valid,
+    check_cookies,
     is_user_agent_valid,
     is_proxy_valid,
     is_proxy_working,
@@ -54,12 +56,7 @@ async def handler_waiting_for_cookies(message: types.Message, state: FSMContext)
         await state.set_state(None)
         
         str_cookies = message.text
-        cookies = {
-            c.split("=")[0].strip(): c.split("=")[1].strip() for c
-            in str_cookies.split(";") if c.strip() and "=" in c
-        }
-        
-        if not is_cookies_valid(str_cookies) or not is_token_valid(cookies["token"]):
+        if not check_cookies(str_cookies):
             raise Exception("❌ Неверные Cookie-данные. Убедитесь, что они указаны в формате Header String")
 
         config = sett.get("config")
@@ -69,8 +66,8 @@ async def handler_waiting_for_cookies(message: types.Message, state: FSMContext)
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text("🍪 <b>Cookie-данные</b> успешно изменены"),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
+            text=templ.auth_float_text("🍪 <b>Cookie-данные</b> успешно изменены" + templ.RESTART_NOTE),
+            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="auth").pack())
         )
     except Exception as e:
         await throw_float_message(
@@ -79,6 +76,51 @@ async def handler_waiting_for_cookies(message: types.Message, state: FSMContext)
             text=templ.auth_float_text(e), 
             reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
         )
+
+
+@router.message(states.SettingsStates.waiting_for_session_cookies)
+async def handler_waiting_for_session_cookies(message: types.Message, state: FSMContext):
+    if (message.text or "").startswith("/"): # команда — не ввод кук
+        await state.set_state(None)
+        raise SkipHandler()
+
+    try:
+        str_cookies = "".join(await extract_lines(message)).strip()
+    except Exception as e:
+        return await throw_float_message(
+            state=state,
+            message=message,
+            text=templ.setup_cookies_text(error=e),
+            reply_markup=templ.session_cookies_kb()
+        )
+    finally:
+        try: # куки — это доступ к аккаунту, в истории чата им не место
+            await message.delete()
+        except Exception:
+            pass
+
+    if not check_cookies(str_cookies):
+        return await throw_float_message(
+            state=state,
+            message=message,
+            text=templ.setup_cookies_text(error="❌ Это не похоже на Cookie-данные Playerok — нужен формат Header String, в нём есть token=... или refresh=..."),
+            reply_markup=templ.session_cookies_kb()
+        )
+
+    await state.set_state(None)
+    config = sett.get("config")
+    config["playerok"]["api"]["cookies"] = str_cookies
+    sett.set("config", config)
+
+    # сессия уже мёртвая, запущенный бот новые куки сам не подхватит — перезапускаем
+    mess = await throw_float_message(
+        state=state,
+        message=message,
+        text="🔄️ <b>Cookie-данные сохранены</b>, перезагружаю бота...",
+        reply_markup=templ.destroy_kb()
+    )
+    set_marker("restart", message.chat.id, mess.message_id if mess else None)
+    restart(from_tg=True)
 
 
 @router.message(states.SettingsStates.waiting_for_user_agent, F.text)
@@ -98,8 +140,8 @@ async def handler_waiting_for_user_agent(message: types.Message, state: FSMConte
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text(f"✅ <b>User Agent</b> был успешно изменён на <b>{user_agent}</b>"),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
+            text=templ.auth_float_text(f"✅ <b>User Agent</b> был успешно изменён на <b>{user_agent}</b>" + templ.RESTART_NOTE),
+            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="auth").pack())
         )
     except Exception as e:
         await throw_float_message(
@@ -131,8 +173,8 @@ async def handler_waiting_for_pl_proxy(message: types.Message, state: FSMContext
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text(f"✅ <b>Прокси для Playerok</b> был успешно изменён на <b>{proxy}</b>"),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+            text=templ.auth_float_text(f"✅ <b>Прокси для Playerok</b> был успешно изменён на <b>{proxy}</b>" + templ.RESTART_NOTE),
+            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack())
         )
     except Exception as e:
         await throw_float_message(
@@ -164,8 +206,8 @@ async def handler_waiting_for_tg_proxy(message: types.Message, state: FSMContext
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text(f"✅ <b>Прокси для Telegram</b> был успешно изменён на <b>{proxy}</b>"),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+            text=templ.auth_float_text(f"✅ <b>Прокси для Telegram</b> был успешно изменён на <b>{proxy}</b>" + templ.RESTART_NOTE),
+            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack())
         )
     except Exception as e:
         await throw_float_message(
@@ -195,11 +237,8 @@ async def handler_waiting_for_tg_custom_api_url(message: types.Message, state: F
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.conn_float_text(
-                f"✅ <b>Кастомный URL Telegram API</b> был успешно изменён на <b>{cust_api_url}</b>"
-                f"\n\n❗ Изменения применятся после перезагрузки бота"
-            ),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+            text=templ.conn_float_text(f"✅ <b>Кастомный URL Telegram API</b> был успешно изменён на <b>{cust_api_url}</b>" + templ.RESTART_NOTE),
+            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack())
         )
     except Exception as e:
         await throw_float_message(
@@ -229,39 +268,8 @@ async def handler_waiting_for_requests_timeout(message: types.Message, state: FS
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.conn_float_text(f"✅ <b>Таймаут запросов</b> был успешно изменён на <b>{timeout}</b> сек."),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
-        )
-    except Exception as e:
-        await throw_float_message(
-            state=state,
-            message=message,
-            text=templ.conn_float_text(e), 
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
-        )
-
-
-@router.message(states.SettingsStates.waiting_for_listener_requests_delay, F.text)
-async def handler_waiting_for_listener_requests_delay(message: types.Message, state: FSMContext):
-    try:
-        await state.set_state(None)
-        
-        delay = message.text
-        
-        if not delay.isdigit():
-            raise Exception("❌ Вы должны ввести числовое значение")
-        if int(delay) < 0:
-            raise Exception("❌ Слишком низкое значение")
-
-        config = sett.get("config")
-        config["playerok"]["api"]["listener_requests_delay"] = int(delay)
-        sett.set("config", config)
-
-        await throw_float_message(
-            state=state,
-            message=message,
-            text=templ.conn_float_text(f"✅ <b>Периодичность запросов</b> была успешна изменена на <b>{delay}</b>"),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+            text=templ.conn_float_text(f"✅ <b>Таймаут запросов</b> был успешно изменён на <b>{timeout}</b> сек." + templ.RESTART_NOTE),
+            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack())
         )
     except Exception as e:
         await throw_float_message(

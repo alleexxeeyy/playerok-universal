@@ -43,7 +43,9 @@ from utils import (
     item_matches_binding,
     item_matches_any_binding,
     binding_key,
-    rebind_item
+    rebind_item,
+    create_pl_account,
+    notify_pl_session_ended
 )
 from tgbot.telegrambot import (
     get_telegram_bot, 
@@ -103,12 +105,7 @@ class PlayerokBot:
         self.recreated_items: set[str] = set()
         self.bump_lock = RLock()
 
-        self.account = self.playerok_account = Account(
-            cookies=self.config["playerok"]["api"]["cookies"],
-            user_agent=self.config["playerok"]["api"]["user_agent"],
-            proxy=self.config["playerok"]["api"]["proxy"] or None,
-            requests_timeout=self.config["playerok"]["api"]["requests_timeout"]
-        ).get()
+        self.account = self.playerok_account = create_pl_account().get()
 
         self.__saved_chats: dict[str, Chat] = {}
 
@@ -134,6 +131,9 @@ class PlayerokBot:
     def refresh_account(self):
         try: 
             self.account = self.playerok_account = self.account.get()
+        except UnauthorizedError:
+            # Playerok не принял куки и продлить сессию не вышло — без новых кук бот работать не сможет
+            notify_pl_session_ended()
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обновлении аккаунта: {Fore.WHITE}{e}")
 

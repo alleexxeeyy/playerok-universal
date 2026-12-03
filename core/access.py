@@ -11,6 +11,8 @@ CONFIRM_WORD = "подтверждаю"
 OWNER_PREFIX = "owner_"
 PUBLIC_COMMANDS = ("start", "restart")
 PUBLIC_CALLBACKS = ("destroy", "null_answer")
+GROUP_TYPES = ("group", "supergroup")
+TELEGRAM_SERVICE_ID = 777000 # пересылки из привязанного канала: их автор не участник группы
 
 
 def get_signed_users() -> list[int]:
@@ -21,9 +23,50 @@ def is_signed(user_id: int) -> bool:
     return user_id in get_signed_users()
 
 
-def has_access(event) -> bool:
+def get_signed_chats() -> list[dict]:
+    return list(sett.get("config")["telegram"]["bot"].get("signed_chats") or [])
+
+
+def is_signed_chat(chat_id) -> bool:
+    try:
+        chat_id = int(chat_id)
+    except (TypeError, ValueError):
+        return False
+    return any(chat["id"] == chat_id for chat in get_signed_chats())
+
+
+def event_chat(event):
+    from aiogram.types import CallbackQuery, Message
+
+    if isinstance(event, CallbackQuery):
+        return event.message.chat if isinstance(event.message, Message) else None # старое недоступное сообщение не считаем чатом группы
+    return getattr(event, "chat", None)
+
+
+def is_private(event) -> bool:
+    chat = event_chat(event)
+    return chat is not None and chat.type == "private"
+
+
+def is_trusted_chat(chat) -> bool:
+    # публичную группу найдёт кто угодно — доверие работает только пока она закрытая
+    return chat is not None and chat.type in GROUP_TYPES and not chat.username and is_signed_chat(chat.id)
+
+
+def is_owner(event) -> bool:
     user = getattr(event, "from_user", None)
     return user is not None and is_signed(user.id)
+
+
+def has_access(event) -> bool:
+    user = getattr(event, "from_user", None)
+    if user is None:
+        return False
+    if is_signed(user.id):
+        return True
+    if user.id == TELEGRAM_SERVICE_ID or getattr(event, "is_automatic_forward", None):
+        return False
+    return is_trusted_chat(event_chat(event)) # участник доверенной группы — только внутри неё
 
 
 def command_name(text: str | None) -> str | None:
@@ -46,8 +89,128 @@ def is_public(event, raw_state: str | None = None) -> bool:
     return command in PUBLIC_COMMANDS or command in {module.meta.name for module in get_modules()}
 
 
+_owner_only = None
+
+
+def _owner_only_rules() -> tuple[set, tuple, set]:
+    # разделы с секретами и деньгами: только владелец и только в личке — в группе их увидели бы все участники
+    global _owner_only
+    if _owner_only is None:
+        from tgbot import states, callback_datas as calls
+
+        exact = {
+            calls.MenuNavigation(to=to).pack() for to in ("auth", "conn", "withdrawal", "logs", "configs")
+        } | {
+            "enter_cookies", "enter_user_agent", "session_cookies", "session_cookies_cancel",
+            "enter_pl_proxy", "enter_tg_proxy", "enter_tg_custom_api_url", "enter_requests_timeout",
+            "clean_pl_proxy", "clean_tg_proxy", "clean_tg_custom_api_url",
+            "confirm_withdrawal", "request_withdrawal", "switch_auto_withdrawal_enabled",
+            "enter_auto_withdrawal_interval", "enter_usdt_address",
+            "enter_notifications_chat_id", "clean_notifications_chat_id",
+            "enter_logs_max_file_size", "select_logs_file_lines",
+            "export_main_config", "export_all_configs", "export_full_configs", "make_config_backup",
+            "send_config_file", "import_config_keep_secrets", "import_config_take_secrets", "import_config_cancel",
+            "send_module_file", "module_check_restart", "reload_module", "switch_module_enabled",
+            "add_signed_user_id", "pick_signed_user"
+        }
+        prefixes = tuple(f"{cls.__prefix__}:" for cls in (
+            calls.SignedUsersPagination, calls.DeleteSignedUser, calls.AccessRequest,
+            calls.SignedChatsPagination, calls.DeleteSignedChat,
+            calls.BankCardsPagination, calls.SbpBanksPagination, calls.SelectBankCard, calls.SelectSbpBank,
+            calls.ModulesPagination, calls.ModulePage, calls.ModuleCheckAction,
+            calls.BootModuleDisable, calls.BootErrorFile, calls.SendLogsFile
+        )) + tuple(
+            f"{cls.__prefix__}:{to}:" for cls in (calls.PageEnter, calls.PageBack)
+            for to in ("signed_users", "signed_chats", "modules", "bank_cards", "sbp_banks")
+        ) + ("modimp_", "setup_")
+        st = {
+            states.SystemStates.waiting_for_access_confirm, states.SystemStates.waiting_for_signed_user_id,
+            states.SystemStates.waiting_for_shared_user,
+            states.SettingsStates.waiting_for_cookies, states.SettingsStates.waiting_for_session_cookies,
+            states.SettingsStates.waiting_for_user_agent, states.SettingsStates.waiting_for_requests_timeout,
+            states.SettingsStates.waiting_for_pl_proxy, states.SettingsStates.waiting_for_tg_proxy,
+            states.SettingsStates.waiting_for_tg_custom_api_url,
+            states.SettingsStates.waiting_for_auto_withdrawal_interval,
+            states.SettingsStates.waiting_for_sbp_bank_phone_number, states.SettingsStates.waiting_for_usdt_address,
+            states.SettingsStates.waiting_for_notifications_chat_id,
+            states.SettingsStates.waiting_for_logs_max_file_size,
+            states.SettingsStates.waiting_for_module_file, states.SettingsStates.waiting_for_config_file
+        }
+        _owner_only = (exact, prefixes, {s.state for s in st} | set(states.SetupStates.__all_states_names__))
+    return _owner_only
+
+
+def is_owner_only(event, raw_state: str | None = None) -> bool:
+    from aiogram.types import CallbackQuery
+
+    exact, prefixes, owner_states = _owner_only_rules()
+    if isinstance(event, CallbackQuery):
+        data = event.data or ""
+        return data in exact or data.startswith(prefixes)
+    return raw_state in owner_states
+
+
 def can_pass(event, raw_state: str | None = None) -> bool:
+    if is_owner_only(event, raw_state):
+        return is_owner(event) and is_private(event)
     return has_access(event) or is_public(event, raw_state)
+
+
+def private_module_commands() -> set[str]:
+    from core.modules import get_modules
+    return {module.meta.name for module in get_modules() if not module.meta.group_access}
+
+
+def add_signed_chat(chat_id: int, title: str, added_by: int) -> bool:
+    config = sett.get("config")
+    chats = config["telegram"]["bot"].setdefault("signed_chats", [])
+    if any(chat["id"] == chat_id for chat in chats):
+        return False
+    chats.append({"id": chat_id, "title": title, "added_by": added_by})
+    sett.set("config", config)
+    return True
+
+
+def revoke_chat(chat_id: int) -> bool:
+    config = sett.get("config")
+    chats = config["telegram"]["bot"].get("signed_chats") or []
+    left = [chat for chat in chats if chat["id"] != chat_id]
+    notifications = config["playerok"]["notifications"]
+    moved = str(notifications["chat_id"]) == str(chat_id)
+    if moved:
+        notifications["chat_id"] = "" # уведомления вернутся владельцам в личку
+    if len(left) == len(chats) and not moved:
+        return False
+    config["telegram"]["bot"]["signed_chats"] = left
+    sett.set("config", config)
+    return len(left) != len(chats)
+
+
+def chats_added_by(user_id: int) -> list[int]:
+    return [chat["id"] for chat in get_signed_chats() if chat.get("added_by") == user_id]
+
+
+def migrate_chat(old_id: int, new_id: int) -> bool:
+    # группа стала супергруппой — у неё новый id, доверие и чат уведомлений переезжают за ней
+    config = sett.get("config")
+    chats = config["telegram"]["bot"].get("signed_chats") or []
+    changed = False
+    if any(chat["id"] == old_id for chat in chats):
+        if any(chat["id"] == new_id for chat in chats):
+            chats = [chat for chat in chats if chat["id"] != old_id]
+        else:
+            for chat in chats:
+                if chat["id"] == old_id:
+                    chat["id"] = new_id
+        config["telegram"]["bot"]["signed_chats"] = chats
+        changed = True
+    notifications = config["playerok"]["notifications"]
+    if str(notifications["chat_id"]) == str(old_id):
+        notifications["chat_id"] = new_id
+        changed = True
+    if changed:
+        sett.set("config", config)
+    return changed
 
 
 def add_signed_user(user_id: int) -> bool:

@@ -6,7 +6,7 @@ from aiogram.dispatcher.event.bases import SkipHandler
 
 from settings import Settings as sett
 from core import startup
-from core.access import is_signed
+from core.access import is_signed, is_private
 from utils import (
     check_cookies,
     is_user_agent_valid,
@@ -30,7 +30,7 @@ PASS_CALLBACKS = ("destroy", "null_answer", "booterr:", "accreq:")
 class SetupMode(BaseFilter):
     async def __call__(self, event) -> bool:
         user = getattr(event, "from_user", None)
-        return startup.is_setup_mode() and user is not None and is_signed(user.id)
+        return startup.is_setup_mode() and user is not None and is_signed(user.id) and is_private(event) # в группе ввод кук увидели бы все участники
 
 
 router.message.filter(SetupMode())

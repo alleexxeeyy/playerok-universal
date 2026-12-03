@@ -8,13 +8,25 @@ from core import access
 from .handlers import router as handlers_router
 from .handlers.setup import router as setup_router
 from .callback_handlers import router as callback_handlers_router
+from .groups import router as groups_router
 from .helpful import notify, do_auth
+from . import templates as templ
 
 
 router = Router()
 router.callback_query.filter(access.can_pass) # один рубеж на ядро и плагины: callback_data подделывается, а у удалённого юзера остаются старые меню
 router.message.filter(access.can_pass)
 router.include_routers(setup_router, callback_handlers_router, handlers_router) # настройка первой — в режиме настройки перехватывает остальное
+
+
+def module_router(module, plugin_router: Router) -> Router:
+    wrapper = Router(name=f"module_{module.meta.name}")
+    if not module.meta.group_access: # пока плагин не разметил экраны с секретами, в группе они открылись бы всем участникам
+        wrapper.callback_query.filter(access.is_private)
+        wrapper.message.filter(access.is_private)
+    wrapper.include_router(plugin_router)
+    return wrapper
+
 
 denied_router = Router() # в диспетчер после router — сюда доходят только апдейты тех, кого не пустил рубеж
 
@@ -24,7 +36,25 @@ async def callback_denied(callback: CallbackQuery):
     await notify(callback, "⛔ Нет доступа", alert=True)
 
 
+@denied_router.callback_query(lambda callback: not access.is_private(callback))
+async def callback_private_only(callback: CallbackQuery):
+    # в группе сюда доходят кнопки разделов с секретами и плагинов — они работают только в личке
+    text = "🔒 Открывается только в личке с ботом" if access.is_owner(callback) else "🔒 Доступно только владельцу бота"
+    await notify(callback, text, alert=True)
+
+
 @denied_router.message(Command(*access.PUBLIC_COMMANDS), lambda message: not access.has_access(message))
 async def handler_denied_command(message: Message, state: FSMContext):
     await state.set_state(None) # юзера убрали из доступа посреди ввода — застрявший стейт не должен глушить ему /start
     await do_auth(message, state)
+
+
+@denied_router.message(lambda message: not access.is_private(message) and access.has_access(message) and access.command_name(message.text) is not None)
+async def handler_private_only_command(message: Message):
+    command = message.text.split()[0]
+    mention = command.split("@")[1] if "@" in command else None
+    if mention and mention.lower() != ((await message.bot.me()).username or "").lower():
+        return # команда другому боту в той же группе
+    name = access.command_name(message.text)
+    if name in access.private_module_commands():
+        await message.reply(templ.group_private_only_command_text(name), parse_mode="HTML")

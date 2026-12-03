@@ -92,6 +92,16 @@ async def show_module_checks(message: Message, state: FSMContext, header: str, n
     )
 
 
+async def drop_group(bot, chat_id: int):
+    from core import access
+
+    access.revoke_chat(chat_id)
+    try:
+        await bot.leave_chat(chat_id)
+    except Exception:
+        pass # бота уже убрали из группы или её удалили
+
+
 async def notify_access_granted(bot, user_id: int):
     try: # если человек ещё ни разу не писал боту, Telegram не даст ему написать — это не ошибка
         await bot.send_message(chat_id=user_id, text=templ.access_granted_text(), parse_mode="HTML")
@@ -324,6 +334,8 @@ async def throw_float_message(
             return None
 
     if not mess:
+        if getattr(message, "is_topic_message", None): # в форуме отвечаем в ту же тему, иначе меню уедет в General
+            kwargs.setdefault("message_thread_id", message.message_thread_id)
         mess = await send_new_message(
             bot=bot,
             chat_id=message.chat.id,

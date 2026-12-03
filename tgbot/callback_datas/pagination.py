@@ -7,6 +7,9 @@ class ModulesPagination(CallbackData, prefix="modpag"):
 class SignedUsersPagination(CallbackData, prefix="supag"):
     page: int
 
+class SignedChatsPagination(CallbackData, prefix="scpag"):
+    page: int
+
 
 class IncludedRestoreItemsPagination(CallbackData, prefix="inrepag"):
     page: int

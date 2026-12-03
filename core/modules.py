@@ -59,6 +59,7 @@ class ModuleMeta:
     description: str
     authors: str
     links: str
+    group_access: bool = False # плагин разметил свои экраны с секретами и готов работать в доверенных группах
 
 @dataclass
 class Module:
@@ -224,7 +225,8 @@ def _import_module_object(stem: str) -> Module:
             module.NAME,
             module.DESCRIPTION,
             module.AUTHORS,
-            module.LINKS
+            module.LINKS,
+            bool(getattr(module, "GROUP_ACCESS", False))
         ),
         bot_event_handlers=getattr(module, "BOT_EVENT_HANDLERS", None) or {},
         playerok_event_handlers=getattr(module, "PLAYEROK_EVENT_HANDLERS", None) or {},

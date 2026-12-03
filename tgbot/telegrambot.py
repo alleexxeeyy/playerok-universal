@@ -1,6 +1,7 @@
 from __future__ import annotations
 from colorama import Fore
 from aiogram import Bot, Dispatcher
+from aiogram.fsm.strategy import FSMStrategy
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.types import BotCommand, InlineKeyboardMarkup
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -13,9 +14,10 @@ from settings import Settings as sett
 from core.modules import get_modules
 from core.handlers import call_bot_event
 from core.notify import get_connection
+from core import access
 from utils import normalize_custom_api_url
 
-from . import router as main_router, denied_router
+from . import router as main_router, denied_router, groups_router, module_router
 from . import templates as templ
 
 
@@ -62,11 +64,12 @@ class TelegramBot:
             self.custom_api_url = normalize_custom_api_url(self.custom_api_url)
             self.bot.session.api = TelegramAPIServer.from_base(self.custom_api_url)
 
-        self.dp = Dispatcher()
+        self.dp = Dispatcher(fsm_strategy=FSMStrategy.CHAT_TOPIC) # в группе меню одно на всех — и стейт общий на чат (тему форума); в личке ключ тот же, что раньше
         self.me = None
         self.loop = None
 
         self.attach_modules(get_modules())
+        self.dp.include_router(groups_router) # вступление в группу и миграцию слушаем до рубежа: группа ещё не доверенная
         self.dp.include_router(main_router)
         self.dp.include_router(denied_router)
 
@@ -74,7 +77,7 @@ class TelegramBot:
         for module in modules:
             for router in module.telegram_bot_routers:
                 if router.parent_router is None:
-                    main_router.include_router(router)
+                    main_router.include_router(module_router(module, router))
 
     async def refresh_polling(self):
         # их ON_TELEGRAM_BOT_INIT догнал _enable_module, тут только поллинг под новые роутеры
@@ -196,6 +199,13 @@ class TelegramBot:
                     reply_markup=kb, 
                     parse_mode="HTML"
                 )
+        elif access.is_signed_chat(chat_id): # участники доверенной группы сами жмут кнопки уведомлений
+            await self.bot.send_message(
+                chat_id=chat_id, 
+                text=text, 
+                reply_markup=kb, 
+                parse_mode="HTML"
+            )
         else:
             await self.bot.send_message(
                 chat_id=chat_id, 

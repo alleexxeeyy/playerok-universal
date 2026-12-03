@@ -36,6 +36,24 @@ async def callback_signed_users_pagination(callback: CallbackQuery, callback_dat
     await render_signed_users(callback.message, state, callback_data.page, callback)
 
 
+async def render_signed_chats(message: Message, state: FSMContext, page: int, callback: CallbackQuery = None):
+    await state.update_data(last_page=page)
+    
+    await throw_float_message(
+        state=state,
+        message=message,
+        text=templ.signed_chats_text(),
+        reply_markup=templ.signed_chats_kb(page),
+        callback=callback
+    )
+
+
+@router.callback_query(calls.SignedChatsPagination.filter())
+async def callback_signed_chats_pagination(callback: CallbackQuery, callback_data: calls.SignedChatsPagination, state: FSMContext):
+    await state.set_state(None)
+    await render_signed_chats(callback.message, state, callback_data.page, callback)
+
+
 async def render_restore_included(message: Message, state: FSMContext, page: int, callback: CallbackQuery = None):
     await state.update_data(last_page=page)
     
@@ -848,6 +866,7 @@ async def callback_releases_pagination(callback: CallbackQuery, callback_data: c
 PAGES = {
     "blacklist": (render_blacklist, templ.blacklist_float_text),
     "signed_users": (render_signed_users, templ.signed_users_float_text),
+    "signed_chats": (render_signed_chats, templ.signed_chats_float_text),
     "restore_included": (render_restore_included, templ.restore_included_float_text),
     "restore_excluded": (render_restore_excluded, templ.restore_excluded_float_text),
     "complete_included": (render_complete_included, templ.complete_included_float_text),

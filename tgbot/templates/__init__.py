@@ -12,6 +12,8 @@ from .logs import *
 from .configs import *
 from .updates import *
 from .signed_users import *
+from .signed_chats import *
+from .groups import *
 from .blacklist import *
 from .blacklist_page import *
 

@@ -24,7 +24,7 @@ from core.modules import install_staged_module, clear_module_import_dir, ModuleI
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
-from ..helpful import throw_float_message, do_auth, notify, answer_callback, require_state_item, show_module_checks
+from ..helpful import throw_float_message, do_auth, notify, answer_callback, require_state_item, show_module_checks, drop_group
 from .navigation import *
 from .pagination import *
 from .page import *
@@ -63,6 +63,8 @@ async def callback_delete_signed_user(callback: CallbackQuery, callback_data: ca
             raise Exception("❌ Это последний пользователь — без него у бота не останется владельца")
         config["telegram"]["bot"]["signed_users"].remove(id)
         sett.set("config", config)
+        for chat_id in access.chats_added_by(id): # группы, где он открывал доступ, без него закрываются
+            await drop_group(callback.bot, chat_id)
         await notify(callback, "🗑️ Пользователь удалён из доступа")
         
         if callback.from_user.id == id:
@@ -78,6 +80,16 @@ async def callback_delete_signed_user(callback: CallbackQuery, callback_data: ca
             text=templ.signed_users_float_text(e),
             reply_markup=templ.back_kb(calls.SignedUsersPagination(page=last_page).pack())
         )
+
+
+@router.callback_query(calls.DeleteSignedChat.filter())
+async def callback_delete_signed_chat(callback: CallbackQuery, callback_data: calls.DeleteSignedChat, state: FSMContext):
+    data = await state.get_data()
+    last_page = data.get("last_page", 0)
+    await state.set_state(None)
+    await drop_group(callback.bot, callback_data.id)
+    await notify(callback, "🗑️ Группа удалена, бот из неё вышел")
+    return await callback_signed_chats_pagination(callback, calls.SignedChatsPagination(page=last_page), state)
 
         
 @router.callback_query(calls.AccessRequest.filter())

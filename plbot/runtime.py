@@ -32,11 +32,6 @@ def get_runtime() -> PlayerokRuntime | None:
 
 
 class PlayerokRuntime:
-    """
-    Движок событий Playerok на PlayerokAPI 2.0: клиент и диспетчер живут в потоке «playerok»,
-    хендлеры 1.x (бота и старых плагинов) — в своём потоке «legacy», как раньше жили в потоке листенера.
-    """
-
     def __init__(self, plbot: PlayerokBot):
         self.plbot = plbot
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -53,9 +48,6 @@ class PlayerokRuntime:
         self._stopping = False
 
     def start(self, timeout: float = READY_TIMEOUT) -> bool:
-        """
-        Запускает потоки и ждёт, пока клиент и диспетчер будут готовы. False — движок не поднялся (ошибка в `error`).
-        """
         global _runtime
         self.legacy_loop = asyncio.new_event_loop()
         self.legacy_thread = threading.Thread(target=self._run_legacy_loop, name="playerok-legacy", daemon=True)
@@ -226,9 +218,6 @@ class PlayerokRuntime:
                 logger.debug(f"Ошибка пульса Playerok: {traceback.format_exc()}")
 
     def call(self, coro) -> Any:
-        """
-        Выполняет корутину клиента в loop движка и возвращает awaitable для текущего loop.
-        """
         loop = self.loop
         try:
             running = asyncio.get_running_loop()

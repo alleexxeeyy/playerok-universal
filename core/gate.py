@@ -12,9 +12,6 @@ _pauses = 0
 
 
 def get_request_gate() -> RequestGate:
-    """
-    Общий лимит запросов к Playerok на аккаунт: его используют и старый `Account`, и новый `Client`.
-    """
     global _gate
     if _gate is None:
         from settings import Settings as sett
@@ -37,10 +34,6 @@ def pauses_count() -> int:
 
 
 class GateLock:
-    """
-    Замена `RLock` запросов старого `Account`: те же `with`, `acquire`, `release`, но место берётся в общем шлюзе.
-    """
-
     def __init__(self, gate: RequestGate):
         self.gate = gate
 
@@ -66,9 +59,6 @@ def install_account_gate(account):
 
 
 def push_cookies_to_account(account, cookies: dict[str, str]) -> bool:
-    """
-    Отдаёт старому `Account` куки, которые продлил новый клиент. Токены старее текущих не применяются, колбэк Account не зовётся.
-    """
     lock = getattr(account, "_auth_lock", None)
     if account is None or lock is None:
         return False

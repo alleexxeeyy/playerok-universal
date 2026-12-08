@@ -120,10 +120,11 @@ def get_module_by_uuid(module_uuid: UUID) -> Module | None:
 async def _enable_module(module: Module) -> bool:
     global loaded_modules
 
+    container = _routers_container(module) if module.playerok_routers else None # раньше хендлеров: сломается — модуль не включится наполовину
     register_bot_event_handlers(module.bot_event_handlers)
     register_playerok_event_handlers(module.playerok_event_handlers)
-    if module.playerok_routers:
-        register_playerok_routers([_routers_container(module)])
+    if container is not None:
+        register_playerok_routers([container])
 
     module.enabled = True
     loaded_modules[loaded_modules.index(module)] = module
@@ -216,7 +217,7 @@ async def reload_module(module_uuid: str):
         # хендлеры и роутеры — из нового импорта, иначе подключатся объекты прошлой версии модуля
         module.bot_event_handlers = getattr(imported, "BOT_EVENT_HANDLERS", None) or {}
         module.playerok_event_handlers = getattr(imported, "PLAYEROK_EVENT_HANDLERS", None) or {}
-        module.playerok_routers = getattr(imported, "PLAYEROK_ROUTERS", None) or []
+        module.playerok_routers = _playerok_routers_of(imported)
         module.playerok_container = None
         await _enable_module(module)
 
@@ -248,8 +249,21 @@ def _import_module_object(stem: str) -> Module:
         playerok_event_handlers=getattr(module, "PLAYEROK_EVENT_HANDLERS", None) or {},
         telegram_bot_routers=getattr(module, "TELEGRAM_BOT_ROUTERS", None) or [],
         _dir_name=stem,
-        playerok_routers=getattr(module, "PLAYEROK_ROUTERS", None) or []
+        playerok_routers=_playerok_routers_of(module)
     )
+
+
+def _playerok_routers_of(module) -> list:
+    routers = getattr(module, "PLAYEROK_ROUTERS", None) or []
+    if not isinstance(routers, (list, tuple)):
+        routers = [routers] # PLAYEROK_ROUTERS = router — прощаем, как и в aiogram-роутерах
+    if not routers:
+        return [] # старым плагинам код 2.0 не нужен
+    from playerokapi.dispatcher import Router
+    wrong = [r for r in routers if not isinstance(r, Router)]
+    if wrong:
+        raise TypeError(f"PLAYEROK_ROUTERS должен быть списком playerokapi.Router, а в нём: {', '.join(type(r).__name__ for r in wrong)}")
+    return list(routers)
 
 
 def _routers_container(module: Module):

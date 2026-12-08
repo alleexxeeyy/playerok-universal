@@ -295,8 +295,11 @@ def patch_requests():
             logger.debug(f"{url} — {err}. Пробую отправить запрос снова через {delay} сек.")
             delay += random.uniform(0.2, 0.8)  # небольшой джиттер
             if "playerok.com" in str(url):
-                from core.gate import pause_requests
-                pause_requests(delay) # новый клиент 2.0 тоже подождёт
+                try:
+                    from core.gate import pause_requests
+                    pause_requests(delay) # новый клиент 2.0 тоже подождёт
+                except Exception as e:
+                    logger.debug(f"Не удалось поставить паузу общему лимиту запросов: {e}")
             time.sleep(delay)
         return resp
 

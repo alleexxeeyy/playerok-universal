@@ -258,7 +258,7 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
     :param skip_modules: Не вызывать хендлеры модулей (только хендлеры самого бота).
     :type skip_modules: `bool`
     """
-    handlers = _playerok_event_handlers.get(event, [])
+    handlers = list(_playerok_event_handlers.get(event, [])) # модуль могут выключить из ТГ посреди события
     modules_handlers = _modules_playerok_handlers() if skip_modules else set()
     for handler in handlers:
         if skip_modules and (
@@ -285,24 +285,34 @@ def _in_dispatcher_loop(func, *args):
         running = None
     if loop is None or running is loop:
         func(*args)
-    else:
+        return
+    try:
         loop.call_soon_threadsafe(func, *args)
+    except RuntimeError:
+        # loop движка уже закрыт — роутер подключится к следующему диспетчеру из _playerok_routers
+        pass
 
 
 def _attach_router(router):
     dp = _playerok_dispatcher
     if dp is None or router not in _playerok_routers:
         return
-    if router.parent is dp:
-        return
-    if router.parent is not None:
-        router.parent.remove_router(router)
-    dp.include_router(router)
+    try:
+        if router.parent is dp:
+            return
+        if router.parent is not None:
+            router.parent.remove_router(router)
+        dp.include_router(router)
+    except Exception as e:
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось подключить роутер Playerok {router}: {Fore.WHITE}{e}")
 
 
 def _detach_router(router):
-    if router.parent is not None:
-        router.parent.remove_router(router)
+    try:
+        if router.parent is not None:
+            router.parent.remove_router(router)
+    except Exception as e:
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось отключить роутер Playerok {router}: {Fore.WHITE}{e}")
 
 
 def get_playerok_routers() -> list:
@@ -353,6 +363,8 @@ def attach_playerok_dispatcher(dispatcher, loop):
         _attach_router(router)
 
 
-def detach_playerok_dispatcher():
+def detach_playerok_dispatcher(dispatcher=None):
     global _playerok_dispatcher, _playerok_dispatcher_loop
+    if dispatcher is not None and dispatcher is not _playerok_dispatcher:
+        return
     _playerok_dispatcher, _playerok_dispatcher_loop = None, None

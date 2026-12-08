@@ -720,8 +720,11 @@ def create_pl_account() -> Account:
         on_cookies_update=_on_legacy_cookies_update,
         on_session_ended=notify_pl_session_ended
     )
-    from core.gate import install_account_gate
-    install_account_gate(account) # запросы старого Account и клиента 2.0 — по одному на аккаунт
+    try:
+        from core.gate import install_account_gate
+        install_account_gate(account) # запросы старого Account и клиента 2.0 — по одному на аккаунт
+    except Exception as e:
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось подключить общий лимит запросов Playerok: {Fore.WHITE}{e}")
     return account
 
 

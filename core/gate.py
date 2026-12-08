@@ -1,3 +1,4 @@
+import threading
 from logging import getLogger
 
 from playerokapi._http import RequestGate, jwt_claims
@@ -8,12 +9,17 @@ logger = getLogger("universal.gate")
 AUTH_COOKIES = ("token", "access", "refresh")
 
 _gate: RequestGate | None = None
+_gate_lock = threading.Lock()
 _pauses = 0
 
 
 def get_request_gate() -> RequestGate:
     global _gate
-    if _gate is None:
+    if _gate is not None:
+        return _gate
+    with _gate_lock: # первый вызов может прийти из нескольких потоков разом — шлюз должен быть один
+        if _gate is not None:
+            return _gate
         from settings import Settings as sett
         api = (sett.get("config") or {}).get("playerok", {}).get("api", {})
         try: min_interval = max(int(api.get("min_request_interval_ms") or 0), 0) / 1000 # пауза между запросами, мс
@@ -78,6 +84,7 @@ def push_cookies_to_account(account, cookies: dict[str, str]) -> bool:
         account._auth_key = (merged.get("token"), merged.get("refresh"))
         account._access_expires_at = jwt_claims(merged.get("access")).get("exp")
         account._refresh_blocked_until = 0.0
+        account._auth_generation += 1 # запросы, ушедшие со старыми куками, не будут продлевать сессию второй раз
         account._cookies_version += 1
         account._notified_version = account._cookies_version
     return True

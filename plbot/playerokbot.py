@@ -31,6 +31,8 @@ from core.utils import (
 from core.handlers import (
     add_bot_event_handler, 
     add_playerok_event_handler, 
+    get_bot_event_handlers,
+    get_playerok_event_handlers,
     call_bot_event, 
     call_playerok_event
 )
@@ -126,7 +128,7 @@ class PlayerokBot:
         if self.client is None or self.runtime is None:
             return None
         from playerokapi import ThreadsafeClient
-        return ThreadsafeClient(self.client, self.runtime.loop)
+        return ThreadsafeClient(self.client, self.runtime.loop, timeout=120)
 
     def call(self, coro):
         """
@@ -1567,16 +1569,27 @@ class PlayerokBot:
 
         log_panel(logger, "👤 Аккаунт Playerok", rows, message=f"{Fore.YELLOW}Playerok бот запущен и активен")
 
-        add_bot_event_handler("ON_PLAYEROK_BOT_INIT", PlayerokBot._on_playerok_bot_init, 0)
-        add_playerok_event_handler(EventTypes.NEW_MESSAGE, PlayerokBot._on_new_message, 0)
-        add_playerok_event_handler(EventTypes.NEW_REVIEW, PlayerokBot._on_new_review, 0)
-        add_playerok_event_handler(EventTypes.NEW_DEAL, PlayerokBot._on_new_deal, 0)
-        add_playerok_event_handler(EventTypes.ITEM_PAID, PlayerokBot._on_item_paid, 0)
-        add_playerok_event_handler(EventTypes.ITEM_SENT, PlayerokBot._on_item_sent, 0)
-        add_playerok_event_handler(EventTypes.DEAL_HAS_PROBLEM, PlayerokBot._on_new_problem, 0)
-        add_playerok_event_handler(EventTypes.DEAL_CONFIRMED, PlayerokBot._on_deal_confirmed, 0)
-        add_playerok_event_handler(EventTypes.DEAL_ROLLED_BACK, PlayerokBot._on_deal_rolled_back, 0)
-        add_playerok_event_handler(EventTypes.DEAL_STATUS_CHANGED, PlayerokBot._on_deal_status_changed, 0)
+        # run_bot могут вызвать повторно (запуск из режима настройки) — свои хендлеры регистрируем один раз
+        if PlayerokBot._on_playerok_bot_init not in get_bot_event_handlers().get("ON_PLAYEROK_BOT_INIT", []):
+            add_bot_event_handler("ON_PLAYEROK_BOT_INIT", PlayerokBot._on_playerok_bot_init, 0)
+        if PlayerokBot._on_new_message not in get_playerok_event_handlers()[EventTypes.NEW_MESSAGE]:
+            add_playerok_event_handler(EventTypes.NEW_MESSAGE, PlayerokBot._on_new_message, 0)
+        if PlayerokBot._on_new_review not in get_playerok_event_handlers()[EventTypes.NEW_REVIEW]:
+            add_playerok_event_handler(EventTypes.NEW_REVIEW, PlayerokBot._on_new_review, 0)
+        if PlayerokBot._on_new_deal not in get_playerok_event_handlers()[EventTypes.NEW_DEAL]:
+            add_playerok_event_handler(EventTypes.NEW_DEAL, PlayerokBot._on_new_deal, 0)
+        if PlayerokBot._on_item_paid not in get_playerok_event_handlers()[EventTypes.ITEM_PAID]:
+            add_playerok_event_handler(EventTypes.ITEM_PAID, PlayerokBot._on_item_paid, 0)
+        if PlayerokBot._on_item_sent not in get_playerok_event_handlers()[EventTypes.ITEM_SENT]:
+            add_playerok_event_handler(EventTypes.ITEM_SENT, PlayerokBot._on_item_sent, 0)
+        if PlayerokBot._on_new_problem not in get_playerok_event_handlers()[EventTypes.DEAL_HAS_PROBLEM]:
+            add_playerok_event_handler(EventTypes.DEAL_HAS_PROBLEM, PlayerokBot._on_new_problem, 0)
+        if PlayerokBot._on_deal_confirmed not in get_playerok_event_handlers()[EventTypes.DEAL_CONFIRMED]:
+            add_playerok_event_handler(EventTypes.DEAL_CONFIRMED, PlayerokBot._on_deal_confirmed, 0)
+        if PlayerokBot._on_deal_rolled_back not in get_playerok_event_handlers()[EventTypes.DEAL_ROLLED_BACK]:
+            add_playerok_event_handler(EventTypes.DEAL_ROLLED_BACK, PlayerokBot._on_deal_rolled_back, 0)
+        if PlayerokBot._on_deal_status_changed not in get_playerok_event_handlers()[EventTypes.DEAL_STATUS_CHANGED]:
+            add_playerok_event_handler(EventTypes.DEAL_STATUS_CHANGED, PlayerokBot._on_deal_status_changed, 0)
 
         if not await self._start_v2_engine():
             async def listener_loop():
@@ -1601,7 +1614,7 @@ class PlayerokBot:
         except Exception as e:
             started, error = False, e
         if not started:
-            text = f"Движок событий PlayerokAPI 2.0 не запустился, бот работает на старом: {error}"
+            text = f"Движок событий PlayerokAPI 2.0 не запустился, бот работает на старом (плагины на PlayerokAPI 2.0 событий не получат): {error}"
             logger.error(f"{Fore.LIGHTRED_EX}{text}")
             logger.debug("".join(traceback.format_exception(error)) if isinstance(error, BaseException) else "")
             from core import bootreport

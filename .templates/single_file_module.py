@@ -2,7 +2,7 @@ from colorama import Fore
 from logging import getLogger
 
 from core.modules import Module
-from playerokapi.listener.events import EventTypes, NewMessageEvent
+from playerokapi import NewMessageEvent, Router
 
 
 ACCENT_COLOR = Fore.YELLOW
@@ -15,6 +15,7 @@ LINKS = "https://t.me/friedfluoride"
 
 
 logger = getLogger(NAME)
+router = Router(name=NAME)
 _module: Module = None
 
 
@@ -32,21 +33,14 @@ async def on_module_enabled(module: Module):
     logger.info(f"{PREFIX} Модуль подключен и активен")
 
 
-async def on_new_message(plbot, event: NewMessageEvent):
-    message = event.message
-    chat = event.chat
-    if message.user is None or chat is None:
-        return
-    if message.user.id == plbot.account.id:
-        return
-    if (message.text or "").strip().lower() == "пинг":
-        plbot.send_message(chat.id, "понг")
+# свои сообщения в события не приходят — проверять автора не нужно
+@router.new_message(lambda event: (event.message.text or "").strip().lower() == "пинг")
+async def on_ping(event: NewMessageEvent, plbot):
+    await plbot.send_message_async(event.chat.id, "понг")
 
 
 BOT_EVENT_HANDLERS = {
     "ON_MODULE_ENABLED": [on_module_enabled]
 }
-PLAYEROK_EVENT_HANDLERS = {
-    EventTypes.NEW_MESSAGE: [on_new_message]
-}
+PLAYEROK_ROUTERS = [router]
 TELEGRAM_BOT_ROUTERS = []

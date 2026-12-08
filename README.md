@@ -165,9 +165,28 @@ export default {
   | `ON_PLAYEROK_BOT_INIT` | При инициализации (запуске) Playerok бота | `PlayerokBot` |
   | `ON_TELEGRAM_BOT_INIT` | При инициализации (запуске) Telegram бота | `TelegramBot` |
 
-  ### Ивенты Playerok (PLAYEROK_EVENT_HANDLERS)
+  ### Ивенты Playerok (PLAYEROK_ROUTERS, PlayerokAPI 2.0)
 
-  Ивенты, получаемые в слушателе событий в Playerok боте.
+  Хендлеры вешаются декораторами на роутер `playerokapi.Router`, роутеры модуль отдаёт в `PLAYEROK_ROUTERS`.
+  Параметры хендлера заполняются по имени: `event`, `plbot` (`PlayerokBot`), `client` (`playerokapi.Client`), `router`, `dispatcher`.
+
+  | Декоратор | Когда вызывается | Событие |
+  |-----------|------------------|---------|
+  | `@router.chat_initialized()` | Чат инициализирован | `ChatInitializedEvent` |
+  | `@router.new_message()` | Новое сообщение в чате | `NewMessageEvent` |
+  | `@router.new_deal()` | Создана новая сделка (когда покупатель оплатил товар) | `NewDealEvent` |
+  | `@router.new_review()` | Новый отзыв по сделке | `NewReviewEvent` |
+  | `@router.deal_confirmed()` | Сделка подтверждена (`event.automatically` — сама или покупателем) | `DealConfirmedEvent` |
+  | `@router.deal_rolled_back()` | Продавец оформил возврат сделки | `DealRolledBackEvent` |
+  | `@router.deal_has_problem()` | Пользователь сообщил о проблеме в сделке | `DealHasProblemEvent` |
+  | `@router.deal_problem_resolved()` | Проблема в сделке решена | `DealProblemResolvedEvent` |
+  | `@router.deal_status_changed()` | Статус сделки изменён | `DealStatusChangedEvent` |
+  | `@router.item_paid()` | Пользователь оплатил предмет | `ItemPaidEvent` |
+  | `@router.item_sent()` | Предмет отправлен (продавец подтвердил выполнение сделки) | `ItemSentEvent` |
+
+  ### Ивенты Playerok на старом API (PLAYEROK_EVENT_HANDLERS)
+
+  > ⚠️ Старый API PlayerokAPI 1.x. Такие плагины пока работают, но бот предупреждает о них и в одной из следующих версий перестанет их загружать. Новые плагины пишите на `PLAYEROK_ROUTERS`.
 
   | Ивент | Когда вызывается | Передающиеся аргументы |
   |-------|------------------|------------------------|
@@ -194,7 +213,8 @@ export default {
   | Константа | Тип | Описание |
   |-----------|-----|----------|
   | `BOT_EVENT_HANDLERS` | `dict[str, list[Any]]` | В этом словаре задаются хендлеры ивентов бота |
-  | `PLAYEROK_EVENT_HANDLERS` | `dict[EventTypes, list[Any]` | В этом словаре задаются хендлеры ивентов Playerok |
+  | `PLAYEROK_ROUTERS` | `list[playerokapi.Router]` | В этом массиве задаются роутеры ивентов Playerok (PlayerokAPI 2.0) |
+  | `PLAYEROK_EVENT_HANDLERS` | `dict[EventTypes, list[Any]]` | Хендлеры ивентов Playerok на старом API 1.x — только для старых плагинов |
   | `TELEGRAM_BOT_ROUTERS` | `list[Router]` | В этом массиве задаются роутеры модульного Telegram бота  |
 
   Обязательные константы метаданных:
@@ -227,10 +247,9 @@ export default {
 
   **`__init__.py`**:
   ```python
-  from playerokapi.listener.events import EventTypes
-  from core.modules_manager import Module, disable_module
+  from core.modules import Module, disable_module
 
-  from .plbot.handlers import on_playerok_bot_init, on_new_message, on_new_deal
+  from .plbot.handlers import on_playerok_bot_init, playerok_router
   from .tgbot import router
   from .tgbot._handlers import on_telegram_bot_init
   from .meta import *
@@ -259,13 +278,42 @@ export default {
       "ON_PLAYEROK_BOT_INIT": [on_playerok_bot_init],
       "ON_TELEGRAM_BOT_INIT": [on_telegram_bot_init]
   }
-  PLAYEROK_EVENT_HANDLERS = {
-      EventTypes.NEW_MESSAGE: [on_new_message],
-      EventTypes.NEW_DEAL: [on_new_deal],
-      # ...
-  }
+  PLAYEROK_ROUTERS = [playerok_router]
   TELEGRAM_BOT_ROUTERS = [router]
   ```
+
+  **`plbot/handlers.py`**:
+  ```python
+  from playerokapi import F, NewDealEvent, NewMessageEvent, Router
+
+  playerok_router = Router(name="test_module")
+
+
+  @playerok_router.new_message(F.message.text == "!помощь")
+  async def on_help(event: NewMessageEvent, plbot):
+      await plbot.send_message_async(event.chat.id, "Команды: ...")
+
+
+  @playerok_router.new_deal()
+  async def on_new_deal(event: NewDealEvent, plbot, client):
+      deal = await client.get_deal(event.deal.id)
+      # ...
+  ```
+
+</details>
+
+<details>
+  <summary><strong>🔄 Плагины на PlayerokAPI 2.0</strong></summary>
+
+  </br>С версии 2.0 бот получает события Playerok через асинхронный PlayerokAPI 2.0. Плагины на старом API (`PLAYEROK_EVENT_HANDLERS`, `plbot.account`) пока работают без изменений, но бот о них предупреждает. Как переписать плагин — в [MIGRATION.md PlayerokAPI](https://github.com/alleexxeeyy/PlayerokAPI/blob/v2/MIGRATION.md), а здесь — что важно именно в боте.
+
+  - **Где выполняются хендлеры.** Хендлеры из `PLAYEROK_ROUTERS` работают в потоке событий Playerok, там же, где WebSocket. Не блокируйте его: никаких `time.sleep` и долгих синхронных вызовов — `await asyncio.sleep(...)`, тяжёлое синхронное — через `await asyncio.to_thread(...)`.
+  - **Запросы к Playerok.** В хендлерах — только асинхронно: `await client.get_deal(...)`, `await plbot.client.get_chat(...)`. Отправка сообщения с водяным знаком и настройками бота — `await plbot.send_message_async(chat_id, text)`. Синхронный `plbot.account` и `plbot.send_message` в хендлерах 2.0 не используйте: они остановят поток событий.
+  - **Из других мест.** Из Telegram бота и любого другого async-кода — `await plbot.call(plbot.client.get_deal(deal_id))`. Из обычных потоков — `plbot.sync_client.get_deal(deal_id)` (те же методы, без await).
+  - **Лимит запросов.** Все запросы бота и плагинов к Playerok — и старого API, и нового — идут по одному, общей очередью; при 429 ждут все. Отдельный клиент в плагине не создавайте — пользуйтесь `plbot.client`.
+  - **Чем события отличаются от 1.x.** Свои сообщения в события не приходят. Фото без подписи приходит с `event.message.text is None` и картинками в `event.message.images`. Даты — `datetime`, енумы — `DealStatus`, `ItemStatus` и т.п. Бот дополняет `event.deal.item` только для старых хендлеров — в 2.0 запросите предмет сами.
+  - **Порядок.** Сначала событие получают хендлеры бота и старых плагинов, потом роутеры плагинов 2.0 в порядке загрузки модулей.
+  - **Проверка версии.** Плагин 2.0 на старом боте событий не получит. Проверить можно так: `import playerokapi; playerokapi.__version__.startswith("2")`.
 
 </details>
 

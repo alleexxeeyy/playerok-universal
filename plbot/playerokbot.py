@@ -280,6 +280,35 @@ class PlayerokBot:
             f"{Fore.LIGHTRED_EX}в чат {chat_id}{Fore.LIGHTRED_EX}: {Fore.WHITE}{err}"
         )
 
+    async def send_message_async(self, chat_id: str, text: str | None = None, images: list[str | bytes] | None = None,
+                                 mark_chat_as_read: bool = None, exclude_watermark: bool = False):
+        """
+        Асинхронная отправка сообщения в чат Playerok с настройками бота (водяной знак, «прочитать чат»).
+        Для хендлеров PlayerokAPI 2.0 и async-кода: не блокирует поток событий, сообщение не задваивается повторами.
+
+        :return: Отправленное сообщение (`playerokapi.models.ChatMessage`) или `None`, если отправить не удалось.
+        """
+
+        if not any((text, images)):
+            return None
+        if self.client is None:
+            return await asyncio.to_thread(self.send_message, chat_id, text, images or [], mark_chat_as_read, exclude_watermark)
+
+        watermark = self.config["playerok"]["watermark"]
+        if text and watermark["enabled"] and watermark["value"] and not exclude_watermark:
+            text += f"\n{watermark['value']}"
+        if mark_chat_as_read is None:
+            mark_chat_as_read = bool(self.config["playerok"]["read_chat"])
+        try:
+            return await self.call(self.client.send_message(chat_id, text, images, mark_chat_as_read))
+        except Exception as e:
+            preview = (text or "").replace("\n", " ").strip() + (f", Изображения ({len(images)})" if images else "")
+            logger.error(
+                f"{Fore.LIGHTRED_EX}Ошибка при отправке сообщения «{preview}» "
+                f"{Fore.LIGHTRED_EX}в чат {chat_id}{Fore.LIGHTRED_EX}: {Fore.WHITE}{e}"
+            )
+            return None
+
     def _serealize_item(self, item: ItemProfile) -> dict:
         return {
             "id": item.id,

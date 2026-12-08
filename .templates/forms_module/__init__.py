@@ -1,10 +1,8 @@
 from core.modules import Module
 from logging import getLogger
 
-from playerokapi.enums import EventTypes
-
 from .plbot.handlers import (
-    on_new_message,
+    playerok_router,
     run_cycles,
     stop_cycles
 )
@@ -36,7 +34,5 @@ BOT_EVENT_HANDLERS = {
     "ON_MODULE_DISABLED": [stop_cycles],
     "ON_TELEGRAM_BOT_INIT": [on_telegram_bot_init]
 }
-PLAYEROK_EVENT_HANDLERS = {
-    EventTypes.NEW_MESSAGE: [on_new_message]
-}
+PLAYEROK_ROUTERS = [playerok_router]
 TELEGRAM_BOT_ROUTERS = [router]

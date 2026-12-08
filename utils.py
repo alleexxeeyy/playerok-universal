@@ -712,14 +712,26 @@ def create_pl_account() -> Account:
     api = sett.get("config")["playerok"]["api"]
     with _pl_cookies_lock:
         _pl_cookies_base = api["cookies"]
-    return Account(
+    account = Account(
         cookies=api["cookies"],
         user_agent=api["user_agent"],
         requests_timeout=api["requests_timeout"],
         proxy=api["proxy"] or None,
-        on_cookies_update=save_pl_cookies,
+        on_cookies_update=_on_legacy_cookies_update,
         on_session_ended=notify_pl_session_ended
     )
+    from core.gate import install_account_gate
+    install_account_gate(account) # запросы старого Account и клиента 2.0 — по одному на аккаунт
+    return account
+
+
+def _on_legacy_cookies_update(cookies: dict[str, str]):
+    save_pl_cookies(cookies)
+    # продлил старый Account — свежие токены и клиенту 2.0, чтобы он не продлевал сессию второй раз
+    from plbot.playerokbot import PlayerokBot
+    if PlayerokBot.client is not None:
+        try: PlayerokBot.client.update_cookies(cookies)
+        except Exception as e: logger.debug(f"Не удалось передать куки клиенту 2.0: {e}")
 
 
 def mask_proxy(proxy: str) -> str:

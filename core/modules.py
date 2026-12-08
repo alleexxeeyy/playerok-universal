@@ -13,15 +13,18 @@ import threading
 import uuid
 from uuid import UUID
 from colorama import Fore, Style
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date
 from logging import getLogger
 
 from __init__ import ACCENT_COLOR
 from core.handlers import (
     register_bot_event_handlers,
     register_playerok_event_handlers,
+    register_playerok_routers,
     remove_bot_event_handlers,
     remove_playerok_event_handlers,
+    remove_playerok_routers,
     call_bot_event,
     catch_up_init_events
 )
@@ -45,6 +48,8 @@ MAX_NESTING = 5
 
 JUNK_NAMES = {"__MACOSX", "__pycache__", ".git", ".idea", ".vscode", ".DS_Store", "Thumbs.db"}
 _RAR_TOOL_ERRORS = tuple(e for e in (getattr(rarfile, "RarCannotExec", None),) if e)
+
+LEGACY_API_DEADLINE: date | None = None # после этой даты плагины на PlayerokAPI 1.x (PLAYEROK_EVENT_HANDLERS) не загружаются
 
 
 class ModuleImportError(Exception):
@@ -70,6 +75,8 @@ class Module:
     playerok_event_handlers: dict
     telegram_bot_routers: list
     _dir_name: str
+    playerok_routers: list = field(default_factory=list)
+    playerok_container: object = None
 
 
 loaded_modules: list[Module] = []
@@ -115,6 +122,8 @@ async def _enable_module(module: Module) -> bool:
 
     register_bot_event_handlers(module.bot_event_handlers)
     register_playerok_event_handlers(module.playerok_event_handlers)
+    if module.playerok_routers:
+        register_playerok_routers([_routers_container(module)])
 
     module.enabled = True
     loaded_modules[loaded_modules.index(module)] = module
@@ -154,6 +163,8 @@ async def _disable_module(module: Module) -> bool:
         
     remove_bot_event_handlers(module.bot_event_handlers)
     remove_playerok_event_handlers(module.playerok_event_handlers)
+    if module.playerok_container is not None:
+        remove_playerok_routers([module.playerok_container])
 
     module.enabled = False
     loaded_modules[loaded_modules.index(module)] = module
@@ -199,9 +210,14 @@ async def reload_module(module_uuid: str):
         module = get_module_by_uuid(module_uuid)
         
         await _disable_module(module)
-        if module._dir_name in sys.modules:
+        if f"{MODULES_DIR}.{module._dir_name}" in sys.modules:
             del sys.modules[f"{MODULES_DIR}.{module._dir_name}"]
-        importlib.import_module(f"{MODULES_DIR}.{module._dir_name}")
+        imported = importlib.import_module(f"{MODULES_DIR}.{module._dir_name}")
+        # хендлеры и роутеры — из нового импорта, иначе подключатся объекты прошлой версии модуля
+        module.bot_event_handlers = getattr(imported, "BOT_EVENT_HANDLERS", None) or {}
+        module.playerok_event_handlers = getattr(imported, "PLAYEROK_EVENT_HANDLERS", None) or {}
+        module.playerok_routers = getattr(imported, "PLAYEROK_ROUTERS", None) or []
+        module.playerok_container = None
         await _enable_module(module)
 
         logger.info(f"Модуль {Fore.LIGHTWHITE_EX}{module.meta.name} {Fore.WHITE}перезагружен")
@@ -231,7 +247,31 @@ def _import_module_object(stem: str) -> Module:
         bot_event_handlers=getattr(module, "BOT_EVENT_HANDLERS", None) or {},
         playerok_event_handlers=getattr(module, "PLAYEROK_EVENT_HANDLERS", None) or {},
         telegram_bot_routers=getattr(module, "TELEGRAM_BOT_ROUTERS", None) or [],
-        _dir_name=stem
+        _dir_name=stem,
+        playerok_routers=getattr(module, "PLAYEROK_ROUTERS", None) or []
+    )
+
+
+def _routers_container(module: Module):
+    # роутеры модуля — под общим роутером: фильтр чёрного списка и отключение модуля разом, сами роутеры плагина не трогаем
+    if module.playerok_container is None:
+        from playerokapi.dispatcher import Router
+
+        container = Router(name=f"module:{module._dir_name}")
+        container.filter(lambda event: not event.__dict__.get("_blacklisted", False))
+        for router in module.playerok_routers:
+            if router.parent is not None:
+                router.parent.remove_router(router)
+            container.include_router(router)
+        module.playerok_container = container
+    return module.playerok_container
+
+
+def _legacy_api_notice(names: list[str]) -> str:
+    when = f"после {LEGACY_API_DEADLINE.strftime('%d.%m.%Y')}" if LEGACY_API_DEADLINE else "в одной из следующих версий бота"
+    return (
+        f"Плагины на старом API Playerok (1.x): {', '.join(names)}. "
+        f"Они перестанут загружаться {when} — попросите разработчика обновить их под PlayerokAPI 2.0."
     )
 
 
@@ -270,7 +310,16 @@ def load_modules() -> list[Module]:
         try:
             if os.path.isfile(requirements):
                 install_requirements(requirements)
-            modules.append(_import_module_object(stem))
+            module = _import_module_object(stem)
+            if module.playerok_event_handlers and LEGACY_API_DEADLINE and date.today() > LEGACY_API_DEADLINE:
+                text = (
+                    f"Плагин {module.meta.name} написан под старый API Playerok (1.x), а с "
+                    f"{LEGACY_API_DEADLINE.strftime('%d.%m.%Y')} такие плагины не загружаются. Попросите разработчика обновить его."
+                )
+                logger.error(f"{Fore.LIGHTRED_EX}{text}")
+                bootreport.add_error(stem, "load", text, text)
+                continue
+            modules.append(module)
             seen_stems.add(stem)
         except:
             trace = traceback.format_exc()
@@ -279,6 +328,12 @@ def load_modules() -> list[Module]:
                 f"{Fore.WHITE}{trace}"
             )
             bootreport.add_error(stem, "load", trace)
+
+    legacy = [module.meta.name for module in modules if module.playerok_event_handlers]
+    if legacy:
+        notice = _legacy_api_notice(legacy)
+        logger.warning(f"{Fore.LIGHTYELLOW_EX}{notice}")
+        bootreport.add_note(notice)
 
     return modules
 

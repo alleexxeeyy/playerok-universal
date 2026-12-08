@@ -270,3 +270,89 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
             await handler(*args)
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке хендлера «{handler.__module__}.{handler.__qualname__}» для ивента Playerok «{event.name}»: {Fore.WHITE}{e}")
+
+_playerok_routers: list = []
+_playerok_dispatcher = None
+_playerok_dispatcher_loop = None
+
+
+def _in_dispatcher_loop(func, *args):
+    # роутеры диспетчера меняем только в его loop: модули включают и выключают из других потоков (ТГ-бот)
+    loop = _playerok_dispatcher_loop
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if loop is None or running is loop:
+        func(*args)
+    else:
+        loop.call_soon_threadsafe(func, *args)
+
+
+def _attach_router(router):
+    dp = _playerok_dispatcher
+    if dp is None or router not in _playerok_routers:
+        return
+    if router.parent is dp:
+        return
+    if router.parent is not None:
+        router.parent.remove_router(router)
+    dp.include_router(router)
+
+
+def _detach_router(router):
+    if router.parent is not None:
+        router.parent.remove_router(router)
+
+
+def get_playerok_routers() -> list:
+    """
+    Возвращает роутеры Playerok-событий 2.0, подключённые модулями.
+
+    :return: Список роутеров в порядке подключения.
+    :rtype: `list[playerokapi.Router]`
+    """
+    return list(_playerok_routers)
+
+
+def register_playerok_routers(routers: list):
+    """
+    Подключает роутеры Playerok-событий 2.0 (сразу, если диспетчер уже работает, иначе — при его запуске).
+
+    :param routers: Роутеры.
+    :type routers: `list[playerokapi.Router]`
+    """
+    for router in routers:
+        if router in _playerok_routers:
+            continue
+        _playerok_routers.append(router)
+        if _playerok_dispatcher is not None:
+            _in_dispatcher_loop(_attach_router, router)
+
+
+def remove_playerok_routers(routers: list):
+    """
+    Отключает роутеры Playerok-событий 2.0.
+
+    :param routers: Роутеры.
+    :type routers: `list[playerokapi.Router]`
+    """
+    for router in routers:
+        if router in _playerok_routers:
+            _playerok_routers.remove(router)
+        _in_dispatcher_loop(_detach_router, router)
+
+
+def attach_playerok_dispatcher(dispatcher, loop):
+    """
+    Привязывает диспетчер событий 2.0 и подключает к нему накопленные роутеры. Вызывается из loop диспетчера.
+    """
+    global _playerok_dispatcher, _playerok_dispatcher_loop
+    _playerok_dispatcher, _playerok_dispatcher_loop = dispatcher, loop
+    for router in list(_playerok_routers):
+        _attach_router(router)
+
+
+def detach_playerok_dispatcher():
+    global _playerok_dispatcher, _playerok_dispatcher_loop
+    _playerok_dispatcher, _playerok_dispatcher_loop = None, None

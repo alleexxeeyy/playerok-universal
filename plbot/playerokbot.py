@@ -10,6 +10,7 @@ import textwrap
 from html import escape
 import shutil
 import copy
+import traceback
 from colorama import Fore
 
 from playerokapi.account import Account
@@ -81,6 +82,11 @@ def get_playerok_bot() -> PlayerokBot | None:
 
 
 class PlayerokBot:
+    client = None
+    """ Асинхронный клиент PlayerokAPI 2.0 (`playerokapi.Client`). \n\n_Есть при движке v2, когда бот запущен_ """
+    runtime = None
+    """ Движок событий 2.0 (`plbot.runtime.PlayerokRuntime`) или `None`, если работает старый листенер. """
+
     def __new__(cls, *args, **kwargs) -> PlayerokBot:
         if not hasattr(cls, "instance"):
             cls.instance = super(PlayerokBot, cls).__new__(cls)
@@ -109,6 +115,28 @@ class PlayerokBot:
 
         self.__saved_chats: dict[str, Chat] = {}
 
+    @property
+    def sync_client(self):
+        """
+        Клиент 2.0 для синхронного кода в обычных потоках: те же методы, что у `plbot.client`, но без await.
+        Из потока событий Playerok и из async-кода используйте `plbot.client` / `plbot.call(...)`.
+
+        :rtype: `playerokapi.ThreadsafeClient` or `None`
+        """
+        if self.client is None or self.runtime is None:
+            return None
+        from playerokapi import ThreadsafeClient
+        return ThreadsafeClient(self.client, self.runtime.loop)
+
+    def call(self, coro):
+        """
+        Выполняет вызов клиента 2.0 из любого event loop (например, ТГ-бота): `await plbot.call(plbot.client.get_deal(deal_id))`.
+        """
+        if self.runtime is None:
+            coro.close()
+            raise RuntimeError("Клиент PlayerokAPI 2.0 не запущен (движок legacy или бот ещё стартует)")
+        return self.runtime.call(coro)
+
     def get_chat_by_id(self, chat_id: str) -> Chat:
         if chat_id in self.__saved_chats:
             return self.__saved_chats[chat_id]
@@ -136,6 +164,9 @@ class PlayerokBot:
             notify_pl_session_ended()
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обновлении аккаунта: {Fore.WHITE}{e}")
+        if self.runtime is not None and self.client is not None:
+            try: asyncio.run_coroutine_threadsafe(self.client.refresh(), self.runtime.loop).result(60)
+            except Exception as e: logger.debug(f"Не удалось обновить профиль клиента 2.0: {e}")
 
     def check_banned(self):
         try:
@@ -1518,10 +1549,36 @@ class PlayerokBot:
         add_playerok_event_handler(EventTypes.DEAL_ROLLED_BACK, PlayerokBot._on_deal_rolled_back, 0)
         add_playerok_event_handler(EventTypes.DEAL_STATUS_CHANGED, PlayerokBot._on_deal_status_changed, 0)
 
-        async def listener_loop():
-            listener = EventListener(self.account)
-            for event in listener.listen():
-                await call_playerok_event(event.type, [self, event], skip_modules=self.is_blacklisted_event(event))
+        if not await self._start_v2_engine():
+            async def listener_loop():
+                listener = EventListener(self.account)
+                for event in listener.listen():
+                    await call_playerok_event(event.type, [self, event], skip_modules=self.is_blacklisted_event(event))
 
-        run_async_in_thread(listener_loop)
+            run_async_in_thread(listener_loop)
         await call_bot_event("ON_PLAYEROK_BOT_INIT", [self])
+
+    async def _start_v2_engine(self) -> bool:
+        engine = str(self.config["playerok"]["api"].get("engine") or "v2").lower()
+        if engine != "v2" or self.runtime is not None:
+            if engine != "v2":
+                logger.info(f"{Fore.LIGHTWHITE_EX}События Playerok — старый движок (legacy), выбран в конфиге")
+            return self.runtime is not None
+        try:
+            from plbot.runtime import PlayerokRuntime
+            runtime = PlayerokRuntime(self)
+            started = await asyncio.to_thread(runtime.start)
+            error = runtime.error
+        except Exception as e:
+            started, error = False, e
+        if not started:
+            text = f"Движок событий PlayerokAPI 2.0 не запустился, бот работает на старом: {error}"
+            logger.error(f"{Fore.LIGHTRED_EX}{text}")
+            logger.debug("".join(traceback.format_exception(error)) if isinstance(error, BaseException) else "")
+            from core import bootreport
+            bootreport.add_note(text)
+            return False
+        PlayerokBot.runtime = runtime
+        PlayerokBot.client = runtime.client
+        logger.info(f"{Fore.LIGHTWHITE_EX}События Playerok — движок PlayerokAPI 2.0")
+        return True

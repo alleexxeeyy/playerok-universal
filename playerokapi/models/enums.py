@@ -196,6 +196,8 @@ class ChatMessageButtonType(StrEnum):
     """Перенаправляет на ссылку."""
     LOTTERY = "LOTTERY"
     """Перенаправляет на розыгрыш/акцию."""
+    ASK_FOR_EXTERNAL_REVIEW = "ASK_FOR_EXTERNAL_REVIEW"
+    """Ссылка на отзыв о Playerok на внешней площадке (например, otzovik.com)."""
 
 
 class ItemStatus(StrEnum):
@@ -318,3 +320,5 @@ class ChatMessageEvent(StrEnum):
     """Переписка началась (когда к вам в чате поддержки подключается помощник)."""
     CHAT_FINISHED = "CHAT_FINISHED"
     """Переписка завершилась."""
+    ASK_FOR_EXTERNAL_REVIEW = "ASK_FOR_EXTERNAL_REVIEW"
+    """Playerok просит оставить отзыв о сайте на внешней площадке."""

@@ -35,22 +35,28 @@ def boot_report_text(marker: dict | None, errors: list[dict], working: int, tota
         lines.append(f"<b>🔴 Выключено вами:</b> {disabled}")
 
     for note in notes or []:
+        if lines[-1]:
+            lines.append("")
         lines.append(f"<b>⚠️ Внимание:</b> <blockquote>{note}</blockquote>")
 
     if errors:
-        lines += ["", "<b>🤬 Проблемы с модулями:</b>"]
+        if lines[-1]:
+            lines.append("")
+        lines.append("<b>🤬 Проблемы с модулями:</b>")
         size = sum(len(line) + 1 for line in lines)
         shown = 0
         for error in errors:
             emoji, stage = BOOT_STAGES.get(error["stage"], ("⚠️", "ошибка"))
             block = f"<blockquote>{emoji} <b>{html.escape(error['module'])}</b> — {stage}\n{error['text']}</blockquote>"
-            if size + len(block) + 1 > REPORT_BUDGET:
+            if size + len(block) + 2 > REPORT_BUDGET:
                 break
+            if shown:
+                lines.append("")
             lines.append(block)
-            size += len(block) + 1
+            size += len(block) + 2
             shown += 1
         if len(errors) > shown:
-            lines.append(f"...и ещё {len(errors) - shown} — смотрите logs/latest.log")
+            lines += ["", f"...и ещё {len(errors) - shown} — смотрите logs/latest.log"]
         lines += ["", "❗ Нажмите на модуль ниже, чтобы получить полный текст ошибки — его можно переслать разработчику"]
 
     return "\n".join(lines).strip()

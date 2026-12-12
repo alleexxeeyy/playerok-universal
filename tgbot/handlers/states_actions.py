@@ -160,7 +160,7 @@ async def handler_waiting_for_fast_problem_description(message: types.Message, s
             text=templ.do_action_text(
                 f"✔️ Подтвердите <b>создание проблемы</b>:"
                 f"\n・ Категория: <blockquote>{mt_str}</blockquote>"
-                f"\n・ Описание: <blockquote>{problem_desc}</blockquote>"
+                f"\n\n・ Описание: <blockquote>{problem_desc}</blockquote>"
             ),
             reply_markup=templ.confirm_kb(
                 confirm_cb=calls.FastReportDealProblem(id=deal_id).pack(),
@@ -196,7 +196,7 @@ async def handler_waiting_for_problem_description(message: types.Message, state:
             text=templ.deal_float_text(
                 f"✔️ Подтвердите <b>создание проблемы</b>:"
                 f"\n・ Категория: <blockquote>{mt_str}</blockquote>"
-                f"\n・ Описание: <blockquote>{problem_desc}</blockquote>"
+                f"\n\n・ Описание: <blockquote>{problem_desc}</blockquote>"
             ),
             reply_markup=templ.confirm_kb(
                 confirm_cb=calls.ReportDealProblem(id=deal_id).pack(),

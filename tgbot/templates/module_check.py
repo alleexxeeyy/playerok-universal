@@ -28,15 +28,19 @@ def module_check_text(header: str, checks: list[dict]):
             block = f"<blockquote>❌ {name} — ошибка при загрузке\n{explain_error(check['trace'])}</blockquote>"
         if check.get("confirm"):
             action = "удалить модуль" if check["confirm"] == "delete" else "вернуть прежнюю версию"
-            block += f"\n⚠️ Точно {action} {name}? Подтвердите кнопкой ниже"
+            block += ("\n\n" if block.endswith("</blockquote>") else "\n") + f"⚠️ Точно {action} {name}? Подтвердите кнопкой ниже"
 
-        if size + len(block) + 1 > CHECK_BUDGET:
+        if size + len(block) + 2 > CHECK_BUDGET:
             hidden += 1
             continue
+        if len(lines) > 3 and (block.startswith("<blockquote>") or "</blockquote>" in lines[-1]):
+            lines.append("")
         lines.append(block)
-        size += len(block) + 1
+        size += len(block) + 2
 
     if hidden:
+        if "</blockquote>" in lines[-1]:
+            lines.append("")
         lines.append(f"...и ещё {hidden} — подробности по кнопкам ниже")
     if any(check["status"] in ("ok", "timeout", "rolled_back") for check in checks):
         lines += ["", "❗ Для подключения <b>необходима перезагрузка</b> — /restart"]

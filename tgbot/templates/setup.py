@@ -18,18 +18,15 @@ def setup_float_text(placeholder: str):
 def setup_text(problem: dict | None, placeholder: str = None):
     api = sett.get("config")["playerok"]["api"]
 
-    txt = "<b>⚙️ Подключение Playerok</b>"
+    txt = "<b>⚙️ Подключение Playerok</b>\n"
     if problem:
-        txt += f"\n\n<b>⚠️ Работа с Playerok остановлена:</b> <blockquote>{problem['text']}</blockquote>"
-    else:
-        txt += "\n"
+        hint = "\n\n<b>(?)</b> Если это сбой сети — бот сам проверит связь ещё раз через 5 минут." if problem.get("transient") else ""
+        txt += f"\n<b>⚠️ Работа с Playerok остановлена:</b> <blockquote>{problem['text']}{hint}</blockquote>\n"
     txt += (
         f"\n<b>🍪 Cookie-данные:</b> {'указаны' if api['cookies'] else '❌ Не указаны'}"
         f"\n<b>🎩 User Agent:</b> {'указан' if api['user_agent'] else 'не указан'}"
         f"\n<b>🌐 Прокси:</b> {mask_proxy(api['proxy']) if api['proxy'] else 'не указан'}"
     )
-    if problem and problem.get("transient"):
-        txt += "\n\n<blockquote><b>(?)</b> Если это сбой сети — бот сам проверит связь ещё раз через 5 минут.</blockquote>"
     if placeholder:
         txt += f"\n\n{placeholder}"
     return txt
@@ -98,7 +95,7 @@ def setup_announce_text(problem: dict | None, notes: list[str] = None):
     if problem:
         txt += f"\n\n<b>🤬 Причина:</b> <blockquote>{problem['text']}</blockquote>"
     for note in notes or []:
-        txt += f"\n<b>⚠️ Внимание:</b> <blockquote>{note}</blockquote>"
+        txt += f"\n\n<b>⚠️ Внимание:</b> <blockquote>{note}</blockquote>"
     txt += "\n\n❗ Бот работает, но заказы не обрабатывает — нажмите кнопку ниже, всё можно исправить прямо здесь, без консоли"
     return txt
 

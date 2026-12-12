@@ -316,7 +316,7 @@ def notify_crash(trace: str, reason: str = None, throttle_key: str = None, throt
         text = (
             "<b>❌ Бот не смог запуститься</b>"
             f"\n\n<b>🤬 Причина:</b> <blockquote>{reason or explain_error(trace)}</blockquote>"
-            "\n📄 Лог запуска — в файле ниже, его можно переслать разработчику"
+            "\n\n📄 Лог запуска — в файле ниже, его можно переслать разработчику"
             "\n\n<blockquote><b>(?)</b> Частые ошибки и их решения: devfried.com/docs/faq/</blockquote>"
         )
         marker = pop_marker()

@@ -14,7 +14,7 @@ def signed_users_text():
     return (
         "<b>🔑 Авторизации</b>"
         "\n<blockquote><b>(?)</b> Чтобы дать доступ человеку, добавьте его кнопками ниже или попросите написать боту /start — вам придёт запрос.</blockquote>"
-        f"\nВсего <b>{len(signed_users)}</b> юзеров:"
+        f"\n\nВсего <b>{len(signed_users)}</b> юзеров:"
     )
 
 

@@ -1,5 +1,6 @@
 import re
 import json
+from html import escape
 import requests
 from logging import getLogger
 
@@ -106,3 +107,8 @@ def signed_users() -> list[int]:
         return list(sett.get("config")["telegram"]["bot"]["signed_users"])
     except Exception:
         return []
+
+
+def storage_warning(text: str):
+    for user_id in signed_users():
+        send_message(user_id, f"⚠️ <b>Проблема с файлом бота</b>\n\n{escape(text)}")

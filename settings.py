@@ -1,10 +1,11 @@
-import os
-import json
 import copy
-import time
-import shutil
-import tempfile
 from dataclasses import dataclass
+from logging import getLogger
+
+from core.storage import store, StorageWriteError
+
+
+logger = getLogger("universal.settings")
 
 
 @dataclass
@@ -260,31 +261,6 @@ BLACKLIST = SettingsFile(
 DATA = [CONFIG, MESSAGES, CUSTOM_COMMANDS, AUTO_DELIVERIES, AUTO_RESTORE_ITEMS, AUTO_COMPLETE_DEALS, AUTO_BUMP_ITEMS, FAST_REPLIES, DATA_REPLACEMENT, BLACKLIST]
 
 
-def validate_config(config, default):
-    """
-    Проверяет структуру конфига на соответствие стандартному шаблону.
-
-    :param config: Текущий конфиг.
-    :type config: `dict`
-
-    :param default: Стандартный шаблон конфига.
-    :type default: `dict`
-
-    :return: True если структура валидна, иначе False.
-    :rtype: bool
-    """
-    
-    for key, value in default.items():
-        if key not in config:
-            return False
-        if type(config[key]) is not type(value):
-            return False
-        if isinstance(value, dict) and isinstance(config[key], dict):
-            if not validate_config(config[key], value):
-                return False
-    return True
-
-
 def restore_config(config: dict, default: dict):
     """
     Восстанавливает недостающие параметры в конфиге из стандартного шаблона.
@@ -330,41 +306,7 @@ def get_json(path: str, default: dict, need_restore: bool = True) -> dict:
     :param need_restore: Нужно ли сделать проверку на целостность конфига.
     :type need_restore: `bool`
     """
-    
-    folder_path = os.path.dirname(path)
-    if not os.path.exists(folder_path):
-        os.makedirs(folder_path)
-
-    config = None
-    for _ in range(3):
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-            if need_restore:
-                new_config = restore_config(config, default)
-                if config != new_config:
-                    config = new_config
-                    with open(path, 'w', encoding='utf-8') as f:
-                        json.dump(config, f, indent=4, ensure_ascii=False)
-            return config
-        except FileNotFoundError:
-            break
-        except (PermissionError, BlockingIOError):
-            # файл как раз подменяют атомарной записью (Windows) — читаем ещё раз, а не затираем
-            time.sleep(0.1)
-        except:
-            break
-
-    if os.path.exists(path):
-        try: shutil.copyfile(path, f"{path}.bak")
-        except: pass
-    config = copy.deepcopy(default)
-    try:
-        with open(path, 'w', encoding='utf-8') as f:
-            json.dump(config, f, indent=4, ensure_ascii=False)
-    except:
-        pass
-    return config
+    return store.get(path, default, restore_config if need_restore else None)
     
 
 def set_json(path: str, new: dict):
@@ -377,36 +319,51 @@ def set_json(path: str, new: dict):
     :param new: Новые данные.
     :type new: `dict`
     """
-    dir_name = os.path.dirname(path)
-    
-    with tempfile.NamedTemporaryFile( # атомарная запись файла
-        "w",
-        encoding="utf-8",
-        dir=dir_name,
-        delete=False
-    ) as tmp:
-        json.dump(new, tmp, ensure_ascii=False, indent=4)
-        tmp.flush()
-        os.fsync(tmp.fileno())
+    store.set(path, new)
 
-    os.replace(tmp.name, path)
+
+def config_problem() -> str | None:
+    return store.problem(CONFIG.path, CONFIG.default, restore_config)
+
+
+def _find(name: str, data: list[SettingsFile]) -> SettingsFile | None:
+    return next((file for file in data if file.name == name), None)
+
+
+def _restore(file: SettingsFile):
+    return restore_config if getattr(file, "need_restore", False) else None
 
 
 class Settings:
     
     @staticmethod
     def get(name: str, data: list[SettingsFile] = DATA) -> dict | list | None:
-        try: 
-            file = [file for file in data if file.name == name][0]
-            return get_json(file.path, file.default, file.need_restore)
-        except: return None
+        file = _find(name, data)
+        if file is None:
+            return None
+        return store.get(file.path, file.default, _restore(file))
 
     @staticmethod
-    def set(name: str, new: list | dict, data: list[SettingsFile] = DATA):
-        try: 
-            file = [file for file in data if file.name == name][0]
-            set_json(file.path, new)
-        except: pass
+    def set(name: str, new: list | dict, data: list[SettingsFile] = DATA) -> bool:
+        file = _find(name, data)
+        if file is None:
+            logger.error(f"Не удалось сохранить настройки «{name}»: такого файла нет")
+            return False
+        try:
+            store.set(file.path, new, file.default, _restore(file))
+            return True
+        except StorageWriteError:
+            return False
+        except (TypeError, ValueError) as e:
+            logger.error(f"Не удалось сохранить {file.path}: {e}")
+            return False
+
+    @staticmethod
+    def edit(name: str, data: list[SettingsFile] = DATA):
+        file = _find(name, data)
+        if file is None:
+            raise KeyError(f"Нет файла настроек «{name}»")
+        return store.edit(file.path, file.default, _restore(file))
 
     @staticmethod
     def get_message_label(message_id: str) -> str:

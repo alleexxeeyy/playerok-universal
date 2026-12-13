@@ -1,10 +1,10 @@
-import copy
-import json
-import os
-import shutil
-import tempfile
-import time
 from dataclasses import dataclass
+from logging import getLogger
+
+from core.storage import store, StorageWriteError
+
+
+logger = getLogger("universal.data")
 
 
 @dataclass
@@ -34,7 +34,12 @@ BUMPED_ITEMS = DataFile(
     path="bot_data/bumped_items.json",
     default={}
 )
-DATA = [INITIALIZED_USERS, SAVED_ITEMS, CACHED_ORDERS, BUMPED_ITEMS]
+SCHEDULE = DataFile(
+    name="schedule",
+    path="bot_data/schedule.json",
+    default={}
+)
+DATA = [INITIALIZED_USERS, SAVED_ITEMS, CACHED_ORDERS, BUMPED_ITEMS, SCHEDULE]
 
 # служебные файлы — не попадают в экспорт конфигов
 BOOT_MARKER = DataFile(
@@ -57,7 +62,12 @@ DISABLED_MODULES = DataFile(
     path="bot_data/disabled_modules.json",
     default=[]
 )
-SYSTEM_DATA = [BOOT_MARKER, OWNER_LINK, ACCESS_REQUESTS, DISABLED_MODULES]
+DELIVERY_PENDING = DataFile(
+    name="delivery_pending",
+    path="bot_data/delivery_pending.json",
+    default={}
+)
+SYSTEM_DATA = [BOOT_MARKER, OWNER_LINK, ACCESS_REQUESTS, DISABLED_MODULES, DELIVERY_PENDING]
 
 
 def get_json(path: str, default: dict | list) -> dict:
@@ -71,32 +81,7 @@ def get_json(path: str, default: dict | list) -> dict:
     :param default: Стандартная структура файла.
     :type default: `dict`
     """
-    folder_path = os.path.dirname(path)
-    if folder_path and not os.path.exists(folder_path):
-        os.makedirs(folder_path)
-
-    for _ in range(3):
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except FileNotFoundError:
-            break
-        except (PermissionError, BlockingIOError, json.JSONDecodeError):
-            # файл как раз подменяют или дописывают — читаем ещё раз, а не затираем данные
-            time.sleep(0.1)
-        except:
-            break
-
-    # битый файл не теряем молча: копия рядом, потом стандартная структура
-    if os.path.exists(path):
-        try: shutil.copyfile(path, f"{path}.bak")
-        except: pass
-    config = copy.deepcopy(default)
-    try:
-        set_json(path, config)
-    except:
-        pass
-    return config
+    return store.get(path, default)
     
 
 def set_json(path: str, new: dict):
@@ -109,35 +94,40 @@ def set_json(path: str, new: dict):
     :param new: Новые данные.
     :type new: `dict`
     """
-    dir_name = os.path.dirname(path) or "."
-    if not os.path.exists(dir_name):
-        os.makedirs(dir_name)
+    store.set(path, new)
 
-    with tempfile.NamedTemporaryFile( # атомарная запись файла
-        "w",
-        encoding="utf-8",
-        dir=dir_name,
-        delete=False
-    ) as tmp:
-        json.dump(new, tmp, ensure_ascii=False, indent=4)
-        tmp.flush()
-        os.fsync(tmp.fileno())
 
-    os.replace(tmp.name, path)
+def _find(name: str, data: list[DataFile]) -> DataFile | None:
+    return next((file for file in data if file.name == name), None)
 
 
 class Data:
     
     @staticmethod
     def get(name: str, data: list[DataFile] = DATA) -> dict | list | None:
-        try: 
-            file = [file for file in data if file.name == name][0]
-            return get_json(file.path, file.default)
-        except: return None
+        file = _find(name, data)
+        if file is None:
+            return None
+        return store.get(file.path, file.default)
 
     @staticmethod
-    def set(name: str, new: list | dict, data: list[DataFile] = DATA):
-        try: 
-            file = [file for file in data if file.name == name][0]
-            set_json(file.path, new)
-        except: pass
+    def set(name: str, new: list | dict, data: list[DataFile] = DATA) -> bool:
+        file = _find(name, data)
+        if file is None:
+            logger.error(f"Не удалось сохранить данные «{name}»: такого файла нет")
+            return False
+        try:
+            store.set(file.path, new, file.default)
+            return True
+        except StorageWriteError:
+            return False
+        except (TypeError, ValueError) as e:
+            logger.error(f"Не удалось сохранить {file.path}: {e}")
+            return False
+
+    @staticmethod
+    def edit(name: str, data: list[DataFile] = DATA):
+        file = _find(name, data)
+        if file is None:
+            raise KeyError(f"Нет файла данных «{name}»")
+        return store.edit(file.path, file.default)

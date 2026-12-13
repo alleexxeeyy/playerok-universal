@@ -30,6 +30,8 @@ from updater import (
     check_new_releases_task
 )
 from utils import configure_config
+from settings import config_problem
+from core.storage import store
 
 
 logger = getLogger("universal")
@@ -104,6 +106,17 @@ if __name__ == "__main__":
         patch_requests()
         setup_logger()
         bootreport.start_capture()
+
+        problem = config_problem()
+        if problem:
+            show_panel(
+                f"{Fore.LIGHTRED_EX}■ Файл настроек повреждён",
+                f"bot_settings/config.json не читается: {problem}.\n\n"
+                f"Исправьте ошибку в файле или восстановите его из бэкапа в папке bot_settings/backups и запустите бота снова. "
+                f"Если удалить файл, бот создаст новый и попросит настроить всё заново",
+                "red"
+            )
+            sys.exit(1)
         
         set_title(f"Playerok Universal v{VERSION} by @friedfluoride")
         from core.console import print_panel
@@ -120,6 +133,8 @@ if __name__ == "__main__":
         
         check_for_updates()
         configure_config() # в консоли — только токен Telegram, остальное настраивается в самом ТГ-боте
+        from core import notify
+        store.set_warning_handler(notify.storage_warning)
 
         logger.info(f"{Fore.LIGHTYELLOW_EX}Проверяю подключение к Playerok...")
         problem = diagnose()

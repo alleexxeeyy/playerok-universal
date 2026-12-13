@@ -124,9 +124,8 @@ async def callback_group_notify(callback: CallbackQuery, bot: Bot):
     if not access.is_signed_chat(message.chat.id):
         return await notify(callback, "Сначала откройте доступ участникам", alert=True)
 
-    config = sett.get("config")
-    config["playerok"]["notifications"]["chat_id"] = str(message.chat.id) # в конфиге строка: restore_config откатит int на дефолт
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["playerok"]["notifications"]["chat_id"] = str(message.chat.id) # в конфиге строка: restore_config откатит int на дефолт
     await message.edit_text(text=templ.group_notify_text(), parse_mode="HTML")
     await notify(callback, "📢 Уведомления теперь приходят сюда")
 

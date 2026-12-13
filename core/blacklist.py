@@ -2,19 +2,11 @@ from datetime import datetime
 from logging import getLogger
 from colorama import Fore
 
-from settings import Settings as sett, BLACKLIST, set_json
+from settings import Settings as sett
+from core.storage import StorageWriteError
 
 
 logger = getLogger("universal.blacklist")
-
-
-def _save(blacklist: dict) -> bool:
-    try:
-        set_json(BLACKLIST.path, blacklist)
-        return True
-    except Exception as e:
-        logger.error(f"{Fore.LIGHTRED_EX}Не удалось сохранить чёрный список: {Fore.WHITE}{e}")
-        return False
 
 
 def get_blacklist() -> dict:
@@ -43,17 +35,18 @@ def add_to_blacklist(username: str, reason: str = "", by: str = "вручную"
     if not username:
         return False
 
-    blacklist = sett.get("blacklist") or {"users": {}}
-    users = blacklist.setdefault("users", {})
-    if _find_key(users, username):
-        return False
-
-    users[username] = {
-        "reason": reason.strip(),
-        "date": datetime.now().isoformat(),
-        "by": by
-    }
-    if not _save(blacklist):
+    try:
+        with sett.edit("blacklist") as blacklist:
+            users = blacklist.setdefault("users", {})
+            if _find_key(users, username):
+                return False
+            users[username] = {
+                "reason": reason.strip(),
+                "date": datetime.now().isoformat(),
+                "by": by
+            }
+    except StorageWriteError as e:
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось сохранить чёрный список: {Fore.WHITE}{e}")
         return False
     logger.info(
         f"{Fore.LIGHTRED_EX}Покупатель {Fore.LIGHTWHITE_EX}{username} {Fore.LIGHTRED_EX}добавлен в чёрный список"
@@ -63,14 +56,15 @@ def add_to_blacklist(username: str, reason: str = "", by: str = "вручную"
 
 
 def remove_from_blacklist(username: str) -> bool:
-    blacklist = sett.get("blacklist") or {"users": {}}
-    users = blacklist.setdefault("users", {})
-    key = _find_key(users, username)
-    if not key:
-        return False
-
-    del users[key]
-    if not _save(blacklist):
+    try:
+        with sett.edit("blacklist") as blacklist:
+            users = blacklist.setdefault("users", {})
+            key = _find_key(users, username)
+            if not key:
+                return False
+            del users[key]
+    except StorageWriteError as e:
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось сохранить чёрный список: {Fore.WHITE}{e}")
         return False
     logger.info(f"{Fore.LIGHTGREEN_EX}Покупатель {Fore.LIGHTWHITE_EX}{key} {Fore.LIGHTGREEN_EX}убран из чёрного списка")
     return True

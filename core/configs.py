@@ -8,7 +8,8 @@ import rarfile
 from datetime import datetime
 from logging import getLogger
 
-from settings import DATA, SettingsFile, Settings as sett, restore_config, set_json
+from settings import DATA, SettingsFile, Settings as sett, restore_config
+from core.storage import store
 from data import DATA as DATA_FILES, DataFile, Data as bot_data
 
 
@@ -53,11 +54,21 @@ def _read_file(file: SettingsFile | DataFile):
     return bot_data.get(file.name) if _is_data(file) else sett.get(file.name)
 
 
-def _write_file(file: SettingsFile | DataFile, new: dict | list):
-    # пишем через set_json, а не через Settings.set / Data.set: те глотают исключения,
+def _restore_for(file: SettingsFile | DataFile):
+    return restore_config if getattr(file, "need_restore", False) else None
+
+
+def _write_file(file: SettingsFile | DataFile, new: dict | list, keep_secrets: bool = True):
+    # пишем напрямую в хранилище, а не через Settings.set / Data.set: те не бросают исключений,
     # и импорт отчитался бы «применено» там, где файл на диск не лёг
-    os.makedirs(os.path.dirname(file.path), exist_ok=True)
-    set_json(file.path, new)
+    if file.name != "config" or _is_data(file):
+        store.set(file.path, new, file.default, _restore_for(file))
+        return
+    # секреты и доступы берём из текущего конфига в том же замке, что и запись: куки могли обновиться секунду назад
+    with store.edit(file.path, file.default, restore_config) as current:
+        merged = _keep_current_values(current, new, keep_secrets)
+        current.clear()
+        current.update(merged)
 
 
 def _file_by_name(name: str, with_data: bool = True) -> SettingsFile | DataFile | None:
@@ -302,7 +313,8 @@ def make_backup() -> str | None:
             for file in _all_files():
                 if not os.path.exists(file.path):
                     continue
-                archive.write(file.path, file.path)
+                # из памяти хранилища: если запись на диск не удалась, в бэкап попадут актуальные значения
+                archive.writestr(file.path, store.text(file.path, file.default, _restore_for(file)))
 
         _rotate_backups()
         return path
@@ -399,11 +411,7 @@ def peek_import(path: str) -> list[str]:
     return names
 
 
-def _keep_current_values(file: SettingsFile | DataFile, new: dict, keep_secrets: bool) -> dict:
-    if file.name != "config":
-        return new
-
-    current = sett.get(file.name) or {}
+def _keep_current_values(current: dict, new: dict, keep_secrets: bool) -> dict:
     paths = list(KEEP_ALWAYS)
     if keep_secrets:
         paths += SECRET_PATHS
@@ -428,7 +436,6 @@ def _prepare_json(file: SettingsFile | DataFile, raw: bytes, keep_secrets: bool)
     # файлы данных мержить не с чем — у них нет шаблона, кладём как есть
     if isinstance(new, dict) and not _is_data(file):
         new = restore_config(new, file.default)
-        new = _keep_current_values(file, new, keep_secrets)
     return new
 
 
@@ -480,7 +487,7 @@ def import_file(path: str, keep_secrets: bool = True) -> tuple[list[str], list[t
                 backup = make_backup()
 
             try:
-                _write_file(file, new)
+                _write_file(file, new, keep_secrets)
             except Exception as e:
                 # сырой OSError тащит в текст юзеру путь и системную формулировку
                 logger.error(f"Не удалось записать {file.path} при импорте: {e}")

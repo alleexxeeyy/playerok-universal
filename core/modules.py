@@ -28,7 +28,7 @@ from core.handlers import (
     call_bot_event,
     catch_up_init_events
 )
-from data import Data as data, SYSTEM_DATA, DISABLED_MODULES
+from data import Data as data, SYSTEM_DATA
 from core.configs import TEMP_DIR
 from core.utils import install_requirements
 from core import bootreport
@@ -808,22 +808,17 @@ def _format_string(count: int):
         return f"Подключено {Fore.LIGHTWHITE_EX}{count} модулей"
 
 
-_disabled_lock = threading.Lock()
-
-
 def get_disabled_modules() -> list[str]:
     return list(data.get("disabled_modules", SYSTEM_DATA) or [])
 
 
 def set_module_disabled(name: str, disabled: bool):
     # только по воле юзера: самовыключение плагина по лицензии сюда не пишется
-    with _disabled_lock:
-        names = get_disabled_modules()
-        if disabled == (name in names):
-            return
-        names = names + [name] if disabled else [n for n in names if n != name]
-        os.makedirs(os.path.dirname(DISABLED_MODULES.path), exist_ok=True)
-        data.set("disabled_modules", names, SYSTEM_DATA)
+    with data.edit("disabled_modules", SYSTEM_DATA) as names:
+        if disabled and name not in names:
+            names.append(name)
+        elif not disabled:
+            names[:] = [n for n in names if n != name]
 
 
 async def connect_modules(modules: list[Module]):

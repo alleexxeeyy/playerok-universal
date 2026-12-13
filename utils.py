@@ -1,5 +1,4 @@
 import os
-import json
 import glob
 import time
 import pytz
@@ -21,7 +20,8 @@ from collections import Counter
 from playerokapi.account import Account
 from playerokapi.exceptions import BotCheckDetectedException, UnauthorizedError, RequestFailedError
 
-from settings import Settings as sett, set_json
+from settings import Settings as sett
+from core.storage import store
 from data import Data as data
 
 
@@ -55,11 +55,10 @@ def parse_date(date_str: str) -> datetime | None:
     return None
 
 
-def get_event_next_time(last_time_iso, interval):
-    return (
-        datetime.fromisoformat(last_time_iso) + timedelta(seconds=interval)
-        if last_time_iso else datetime.now()
-    )
+def get_event_next_time(last_time, interval):
+    from core.schedule import to_timestamp
+    last_time = to_timestamp(last_time)
+    return datetime.fromtimestamp(last_time + interval) if last_time is not None else datetime.now()
 
 
 def parse_day_time(text: str) -> str | None:
@@ -132,9 +131,11 @@ def get_bump_next_switch(config: dict, now: datetime) -> datetime | None:
     return get_next_day_time(night["time_from"], now)
 
 
-def get_bump_next_time(config: dict, last_time_iso: str, now: datetime | None = None) -> datetime | None:
+def get_bump_next_time(config: dict, last_time: float | str | None, now: datetime | None = None) -> datetime | None:
+    from core.schedule import to_timestamp
     now = now or datetime.now()
-    last_time = datetime.fromisoformat(last_time_iso) if last_time_iso else datetime.min
+    last_time = to_timestamp(last_time)
+    last_time = datetime.fromtimestamp(last_time) if last_time is not None else datetime.min
 
     cursor = now
     for _ in range(1000):
@@ -571,13 +572,8 @@ def rebind_item(old_id: str, new: dict) -> int:
 
     for name in BINDING_SETTINGS:
         try:
-            settings = sett.get(name)
-            if settings is None:
-                continue
-            cnt = _rebind_in_obj(settings, old_id, payload)
-            if cnt:
-                sett.set(name, settings)
-                changed += cnt
+            with sett.edit(name) as settings:
+                changed += _rebind_in_obj(settings, old_id, payload)
         except Exception as e:
             logger.error(
                 f"{Fore.LIGHTRED_EX}Не удалось перепривязать товар в настройке "
@@ -589,17 +585,10 @@ def rebind_item(old_id: str, new: dict) -> int:
         pattern = os.path.join(root, modules_dir, "*", "module_settings", "*.json")
         for path in glob.glob(pattern):
             try:
-                with open(path, "r", encoding="utf-8") as f:
-                    settings = json.load(f)
-            except Exception:
+                with store.edit(path) as settings:
+                    changed += _rebind_in_obj(settings, old_id, payload)
+            except FileNotFoundError:
                 continue
-
-            try:
-                cnt = _rebind_in_obj(settings, old_id, payload)
-                if not cnt:
-                    continue
-                set_json(path, settings)
-                changed += cnt
             except Exception as e:
                 logger.error(
                     f"{Fore.LIGHTRED_EX}Не удалось перепривязать товар в {Fore.WHITE}{path}"
@@ -634,7 +623,6 @@ def check_cookies(str_cookies: str) -> bool:
     return any(is_token_valid(cookies[name]) for name in ("token", "refresh") if cookies.get(name))
 
 
-_pl_cookies_lock = Lock()
 _pl_cookies_base: str | None = None # строка кук, с которой работает Account: заменять в конфиге можно только её
 
 
@@ -643,21 +631,13 @@ def save_pl_cookies(cookies: dict[str, str]):
     global _pl_cookies_base
     try:
         str_cookies = "; ".join(f"{k}={v}" for k, v in cookies.items())
-        with _pl_cookies_lock:
-            config = sett.get("config")
-            current = config["playerok"]["api"]["cookies"]
-            if current != str_cookies and _pl_cookies_base is not None and current != _pl_cookies_base:
+        with sett.edit("config") as config:
+            api = config["playerok"]["api"]
+            if api["cookies"] != str_cookies and _pl_cookies_base is not None and api["cookies"] != _pl_cookies_base:
                 return # пока бот работал, куки поменяли в Telegram — свои, от прошлой сессии, поверх не пишем
+            api["cookies"] = str_cookies
+            # базу двигаем внутри edit: иначе после сбоя записи или в соседнем потоке продление сочтут чужими куками
             _pl_cookies_base = str_cookies
-            if current == str_cookies:
-                return
-
-            from plbot.playerokbot import get_playerok_bot
-            plbot = get_playerok_bot()
-            if plbot and hasattr(plbot, "config"): # сначала снимок: bump_items пишет конфиг им целиком
-                plbot.config["playerok"]["api"]["cookies"] = str_cookies
-            config["playerok"]["api"]["cookies"] = str_cookies
-            sett.set("config", config)
     except Exception as e:
         logger.error(f"{Fore.LIGHTRED_EX}Не удалось сохранить обновлённые Cookie-данные Playerok: {Fore.WHITE}{e}")
 
@@ -710,8 +690,7 @@ def _send_session_ended(cookies: str):
 def create_pl_account() -> Account:
     global _pl_cookies_base
     api = sett.get("config")["playerok"]["api"]
-    with _pl_cookies_lock:
-        _pl_cookies_base = api["cookies"]
+    _pl_cookies_base = api["cookies"]
     account = Account(
         cookies=api["cookies"],
         user_agent=api["user_agent"],
@@ -866,9 +845,8 @@ def _ask_token() -> str:
         token = _read_console()
 
         if is_tg_token_valid(token):
-            config = sett.get("config")
-            config["telegram"]["api"]["token"] = token
-            sett.set("config", config)
+            with sett.edit("config") as config:
+                config["telegram"]["api"]["token"] = token
             print_line(f"{Fore.YELLOW}Токен Telegram бота сохранён в конфиг")
             return token
         print_line(f"{Fore.LIGHTRED_EX}Похоже, вы ввели некорректный токен — проверьте формат и попробуйте ещё раз", logging.ERROR)
@@ -880,18 +858,17 @@ def _apply_console_connection(text: str):
 
     from core.console import print_line
 
-    config = sett.get("config")
     proxy = normalize_proxy(text)
     if is_proxy_valid(proxy):
-        config["telegram"]["api"]["proxy"] = proxy
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["telegram"]["api"]["proxy"] = proxy
         print_line(f"{Fore.YELLOW}Прокси для Telegram сохранён в конфиг, проверяю подключение...")
         return
 
     custom_api_url = normalize_custom_api_url(text)
     if is_url_valid(custom_api_url) and "." in urlparse(custom_api_url).netloc:
-        config["telegram"]["api"]["custom_api_url"] = custom_api_url
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["telegram"]["api"]["custom_api_url"] = custom_api_url
         print_line(f"{Fore.YELLOW}Кастомный URL Telegram API сохранён в конфиг, проверяю подключение...")
         return
 

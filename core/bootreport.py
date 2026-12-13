@@ -204,9 +204,9 @@ def update_marker_message(text: str):
 
 
 def pop_marker() -> dict | None:
-    marker = data.get("boot_marker", SYSTEM_DATA) or {}
-    if marker:
-        data.set("boot_marker", {}, SYSTEM_DATA)
+    with data.edit("boot_marker", SYSTEM_DATA) as current:
+        marker = dict(current)
+        current.clear()
     if not marker or time.time() - marker.get("time", 0) >= MARKER_TTL:
         return None
     return marker
@@ -291,15 +291,13 @@ THROTTLE_PATH = "bot_data/notify_throttle.json"
 
 
 def _throttled(key: str, interval: int) -> bool:
-    from data import get_json, set_json
+    from core.storage import store
 
     try:
-        os.makedirs(os.path.dirname(THROTTLE_PATH), exist_ok=True)
-        stamps = get_json(THROTTLE_PATH, {})
-        if time.time() - stamps.get(key, 0) < interval:
-            return True
-        stamps[key] = time.time()
-        set_json(THROTTLE_PATH, stamps)
+        with store.edit(THROTTLE_PATH, {}) as stamps:
+            if time.time() - stamps.get(key, 0) < interval:
+                return True
+            stamps[key] = time.time()
     except Exception:
         pass
     return False

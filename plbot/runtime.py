@@ -13,6 +13,7 @@ from colorama import Fore
 
 from core import gate
 from core import handlers as core_handlers
+from settings import Settings as sett
 
 if TYPE_CHECKING:
     from plbot.playerokbot import PlayerokBot
@@ -133,7 +134,7 @@ class PlayerokRuntime:
 
         from utils import notify_pl_session_ended, save_pl_cookies
 
-        api = self.plbot.config["playerok"]["api"]
+        api = sett.get("config")["playerok"]["api"]
 
         def sync_cookies(cookies: dict[str, str]):
             # одна точка продления сессии: новые токены — в конфиг и сразу старому Account

@@ -2,9 +2,9 @@ from __future__ import annotations
 import sys
 import asyncio
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 import pytz
-from threading import Thread, RLock
+from threading import RLock, Lock, Event
 import logging
 import textwrap
 from html import escape
@@ -25,8 +25,18 @@ from __init__ import ACCENT_COLOR, VERSION
 from core.utils import (
     set_title, 
     shutdown, 
-    run_async_in_thread, 
+    run_async_in_thread,
+    run_loop,
     acquire_account_lock
+)
+from core.storage import StorageWriteError
+from core.schedule import (
+    schedule,
+    to_timestamp,
+    migrate_config_times,
+    BUMP,
+    BUMP_CHECK,
+    WITHDRAWAL
 )
 from core.handlers import (
     add_bot_event_handler, 
@@ -39,7 +49,7 @@ from core.handlers import (
 from core.blacklist import is_blacklisted, get_blacklist_entry
 from settings import DATA, Settings as sett
 from logging import getLogger
-from data import Data as data
+from data import Data as data, SYSTEM_DATA, SCHEDULE
 from utils import (
     get_current_bump_interval,
     get_current_bump_position,
@@ -73,9 +83,11 @@ from .msg_types import (
     msg_deal,
     msg_chat
 )
+from .stored import StoredAttr, StoredCopies
 
 
 logger = getLogger("universal.playerok")
+STARTED_AT = time.time()
 
 
 def get_playerok_bot() -> PlayerokBot | None:
@@ -89,29 +101,36 @@ class PlayerokBot:
     runtime = None
     """ Движок событий 2.0 (`plbot.runtime.PlayerokRuntime`) или `None`, если работает старый листенер. """
 
+    # для старых плагинов: копии файлов бота, сам бот читает настройки через sett.get / data.get
+    config = StoredAttr()
+    messages = StoredAttr()
+    custom_commands = StoredAttr()
+    auto_deliveries = StoredAttr()
+    auto_restore_items = StoredAttr()
+    auto_complete_deals = StoredAttr()
+    auto_bump_items = StoredAttr()
+    data_replacement = StoredAttr()
+    initialized_users = StoredAttr()
+    saved_items = StoredAttr()
+    cached_orders = StoredAttr()
+    bumped_items = StoredAttr()
+
     def __new__(cls, *args, **kwargs) -> PlayerokBot:
         if not hasattr(cls, "instance"):
             cls.instance = super(PlayerokBot, cls).__new__(cls)
         return getattr(cls, "instance")
 
     def __init__(self):
-        self.config = sett.get("config")
-        self.messages = sett.get("messages")
-        self.custom_commands = sett.get("custom_commands")
-        self.auto_deliveries = sett.get("auto_deliveries")
-        self.auto_restore_items = sett.get("auto_restore_items")
-        self.auto_complete_deals = sett.get("auto_complete_deals")
-        self.auto_bump_items = sett.get("auto_bump_items")
-        self.data_replacement = sett.get("data_replacement")
-
-        self.initialized_users = data.get("initialized_users")
-        self.saved_items = data.get("saved_items")
-        self.cached_orders = data.get("cached_orders")
-        self.bumped_items = data.get("bumped_items")
-
-        self.item_positions: dict[str, dict] = {}
-        self.recreated_items: set[str] = set()
-        self.bump_lock = RLock()
+        if not hasattr(self, "_stored"):
+            self._stored = StoredCopies()
+            self.stop_event = Event()
+            self._loops_started = False
+            self.item_positions: dict[str, dict] = {}
+            self.recreated_items: set[str] = set()
+            self.bump_lock = RLock()
+            # ручной запуск из Telegram и фоновый цикл не должны поднимать и выводить одновременно
+            self._bump_run_lock = Lock()
+            self._withdrawal_run_lock = Lock()
 
         self.account = self.playerok_account = create_pl_account().get()
 
@@ -226,16 +245,8 @@ class PlayerokBot:
         return f"Не удалось получить сообщение {message_name}"
         
     def _do_call_event(self, last_time, interval):
-        if not last_time:
-            return True
-        
-        if datetime.now() >= (
-            datetime.fromisoformat(last_time) 
-            + timedelta(seconds=interval)
-        ):
-            return True
-        
-        return False
+        last_time = to_timestamp(last_time)
+        return last_time is None or time.time() >= last_time + interval
 
 
     def send_message(self, chat_id: str, text: str | None = None, images: list[str | bytes] = [],
@@ -245,19 +256,19 @@ class PlayerokBot:
         Пытается отправить за N попыток, если не удалось - выдаёт ошибку в консоль.
         """
         
-        if not any((text, images)): 
+        if not any((text, images)):
             return
-        
+
+        config = sett.get("config")["playerok"]
+        watermark = config["watermark"]
+        if text and watermark["enabled"] and watermark["value"] and not exclude_watermark:
+            text += f"\n{watermark['value']}"
+        if mark_chat_as_read is None:
+            mark_chat_as_read = bool(config["read_chat"])
+
+        err = "Не удалось отправить сообщение"
         for _ in range(max_attempts):
             try:
-                read_chat_enabled = self.config["playerok"]["read_chat"]
-                watermark_enabled = self.config["playerok"]["watermark"]["enabled"]
-                watermark = self.config["playerok"]["watermark"]["value"]
-                
-                if text and watermark_enabled and watermark and not exclude_watermark:
-                    text += f"\n{watermark}"
-                
-                mark_chat_as_read = (read_chat_enabled or False) if mark_chat_as_read is None else mark_chat_as_read
                 mess = self.account.send_message(
                     chat_id=chat_id, 
                     text=text, 
@@ -268,8 +279,6 @@ class PlayerokBot:
                 return mess
             except Exception as e:
                 err = e
-        else:
-            err = "Не удалось отправить сообщение"
         
         msg = ""
         if text: 
@@ -296,11 +305,12 @@ class PlayerokBot:
         if self.client is None:
             return await asyncio.to_thread(self.send_message, chat_id, text, images or [], mark_chat_as_read, exclude_watermark)
 
-        watermark = self.config["playerok"]["watermark"]
+        config = sett.get("config")["playerok"]
+        watermark = config["watermark"]
         if text and watermark["enabled"] and watermark["value"] and not exclude_watermark:
             text += f"\n{watermark['value']}"
         if mark_chat_as_read is None:
-            mark_chat_as_read = bool(self.config["playerok"]["read_chat"])
+            mark_chat_as_read = bool(config["read_chat"])
         try:
             return await self.call(self.client.send_message(chat_id, text, images, mark_chat_as_read))
         except Exception as e:
@@ -406,13 +416,15 @@ class PlayerokBot:
                 
                 next_cursor = itm_list.page_info.end_cursor
                 time.sleep(0.5)
-            
-            self.saved_items = svd_items
+
+            self._save_items(svd_items, statuses)
         except (RequestPlayerokError, RequestFailedError):
-            for itm_dict in list(self.saved_items):
+            got = {itm.id for itm in my_items}
+            for itm_dict in data.get("saved_items") or []:
                 itm = self._deserealize_item(itm_dict)
                 
-                if statuses is None or itm.status in statuses:
+                if (statuses is None or itm.status in statuses) and itm.id not in got:
+                    got.add(itm.id)
                     my_items.append(itm)
                     if len(my_items) >= count and count != -1:
                         return my_items
@@ -422,6 +434,23 @@ class PlayerokBot:
             
         return my_items
 
+    def _save_items(self, items: list[dict], statuses: list[ItemStatuses] | None):
+        # храним последний ответ по каждому статусу, а не только по последнему запросу
+        names = {status.name for status in statuses} if statuses else None
+        ids = {item["id"] for item in items}
+        try:
+            with data.edit("saved_items") as saved:
+                saved[:] = [
+                    item for item in saved
+                    if names is not None and item.get("status") not in names and item.get("id") not in ids
+                ] + items
+        except StorageWriteError:
+            pass
+
+    def _notify_enabled(self, event: str) -> bool:
+        notifications = sett.get("config")["playerok"]["notifications"]
+        return bool(notifications["enabled"] and notifications["events"].get(event))
+
     def log_to_tg(self, text, kb=None):
         asyncio.run_coroutine_threadsafe(
             get_telegram_bot().log_event(text=text, kb=kb), 
@@ -429,17 +458,18 @@ class PlayerokBot:
         )
 
 
-    def is_bump_item_matched(self, item: ItemProfile | MyItem) -> bool:
-        included = item_matches_any_binding(item, self.auto_bump_items["included"])
-        excluded = item_matches_any_binding(item, self.auto_bump_items["excluded"])
+    def _bump_matcher(self):
+        bindings = sett.get("auto_bump_items")
+        bump_all = sett.get("config")["playerok"]["auto_bump_items"]["all"]
 
-        return (
-            self.config["playerok"]["auto_bump_items"]["all"]
-            and not excluded
-        ) or (
-            not self.config["playerok"]["auto_bump_items"]["all"]
-            and included
-        )
+        def matched(item: ItemProfile | MyItem) -> bool:
+            included = item_matches_any_binding(item, bindings["included"])
+            excluded = item_matches_any_binding(item, bindings["excluded"])
+            return (bump_all and not excluded) or (not bump_all and included)
+        return matched
+
+    def is_bump_item_matched(self, item: ItemProfile | MyItem) -> bool:
+        return self._bump_matcher()(item)
 
     def bump_item(self, item: ItemProfile | MyItem, reason: str | None = None):
         try:
@@ -460,8 +490,11 @@ class PlayerokBot:
                 time.sleep(1)
                 self.account.increase_item_priority_status(item.id, prem_status.id)
 
-                with self.bump_lock:
-                    self.bumped_items[item.id] = datetime.now().isoformat()
+                try:
+                    with data.edit("bumped_items") as bumped:
+                        bumped[item.id] = time.time()
+                except StorageWriteError:
+                    pass
 
                 # статус уже оплачен — ошибка логирования не должна выглядеть как неудачное поднятие
                 try:
@@ -471,10 +504,7 @@ class PlayerokBot:
                         f"{Fore.WHITE}Позиция: {Fore.LIGHTWHITE_EX}{item.sequence} {Fore.WHITE}→ {Fore.YELLOW}1"
                     )
 
-                    if (
-                        self.config["playerok"]["notifications"]["enabled"]
-                        and self.config["playerok"]["notifications"]["events"]["item_bumped"]
-                    ):
+                    if self._notify_enabled("item_bumped"):
                         self.log_to_tg(
                             log_text(
                                 f'⬆️ Товар <a href="https://playerok.com/products/{item.slug}">«{item.name}»</a> поднят'
@@ -488,10 +518,7 @@ class PlayerokBot:
                 return True
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при поднятии товара «{name_frmtd}»: {Fore.WHITE}{e}")
-            if (
-                self.config["playerok"]["notifications"]["enabled"]
-                and self.config["playerok"]["notifications"]["events"]["item_bumped"]
-            ):
+            if self._notify_enabled("item_bumped"):
                 self.log_to_tg(
                     log_text(
                         f'❌ Ошибка при поднятии товара <a href="https://playerok.com/products/{item.slug}">«{item.name}»</a>',
@@ -502,12 +529,13 @@ class PlayerokBot:
             return False
 
     def bump_items(self): 
+        if not self._bump_run_lock.acquire(blocking=False):
+            return False, 0, 0, Exception("Поднятие товаров уже идёт, дождитесь окончания")
         try:
-            self.config["playerok"]["auto_bump_items"]["last_time"] = datetime.now().isoformat()
-            sett.set("config", self.config)
+            schedule.mark_run(BUMP)
 
             items = self.get_my_items(statuses=[ItemStatuses.APPROVED])
-            up_items = [it for it in items if it.priority != PriorityTypes.DEFAULT]
+            up_items = list({it.id: it for it in items if it.priority != PriorityTypes.DEFAULT}.values())
             
             total = len(up_items)
             cnt = 0
@@ -521,37 +549,40 @@ class PlayerokBot:
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при поднятии товаров: {Fore.WHITE}{e}")
             return False, 0, 0, e
+        finally:
+            self._bump_run_lock.release()
 
     def _clean_bumped_items(self):
-        border = datetime.now() - timedelta(days=7)
-        with self.bump_lock:
-            for item_id, bumped_at in list(self.bumped_items.items()):
-                try:
-                    if datetime.fromisoformat(bumped_at) < border:
-                        del self.bumped_items[item_id]
-                except:
-                    del self.bumped_items[item_id]
+        border = time.time() - 7 * 86400
+        try:
+            with data.edit("bumped_items") as bumped:
+                for item_id, bumped_at in list(bumped.items()):
+                    bumped_at = to_timestamp(bumped_at)
+                    if bumped_at is None or bumped_at < border:
+                        del bumped[item_id]
+        except StorageWriteError:
+            pass
 
     def _set_last_check_time(self):
-        now = datetime.now().isoformat()
-        self.config["playerok"]["auto_bump_items"]["last_check_time"] = now
-
-        config = sett.get("config")
-        config["playerok"]["auto_bump_items"]["last_check_time"] = now
-        sett.set("config", config)
+        schedule.mark_run(BUMP_CHECK)
 
     def check_items_positions(self):
+        if not self._bump_run_lock.acquire(blocking=False):
+            return False, 0, 0, Exception("Поднятие товаров уже идёт, дождитесь окончания")
         try:
             self._set_last_check_time()
 
-            position = get_current_bump_position(self.config)
-            cooldown = self.config["playerok"]["auto_bump_items"]["cooldown"] or 0
+            config = sett.get("config")
+            position = get_current_bump_position(config)
+            cooldown = config["playerok"]["auto_bump_items"]["cooldown"] or 0
 
             items = self.get_my_items(statuses=[ItemStatuses.APPROVED])
+            matched = self._bump_matcher()
             up_items = [
                 it for it in items
-                if it.priority != PriorityTypes.DEFAULT and self.is_bump_item_matched(it)
+                if it.priority != PriorityTypes.DEFAULT and matched(it)
             ]
+            bumped = data.get("bumped_items") or {}
 
             total = len(up_items)
             cnt = 0
@@ -584,7 +615,7 @@ class PlayerokBot:
                         "streak": streak,
                         "checked_at": datetime.now().isoformat()
                     }
-                    last_bumped = self.bumped_items.get(my_item.id, "")
+                last_bumped = bumped.get(my_item.id)
 
                 if streak < 2:
                     continue
@@ -609,67 +640,99 @@ class PlayerokBot:
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при проверке позиций товаров: {Fore.WHITE}{e}")
             return False, 0, 0, e
+        finally:
+            self._bump_run_lock.release()
 
-    def prepare_item_data(self, item: Item | MyItem):
-        data_replacement = sett.get("data_replacement") or []
-        repl = next((
-            r for r in data_replacement
-            if r.get("enabled") and item_matches_binding(item, r)
-        ), None)
-        if not repl:
-            return None
-
-        values = repl.get("data") or []
-        if not values:
-            raise Exception("данные для замены закончились")
-
+    def reserve_item_data(self, item: Item | MyItem):
+        # строку снимаем до запроса к Playerok: иначе два товара сразу получат одни и те же данные
         fields = [
             f for f in (getattr(item, "data_fields", None) or [])
             if f.type is GameCategoryDataFieldTypes.ITEM_DATA
         ]
-        if not fields:
-            raise Exception("у товара нет полей с данными для замены")
+        value = None
+        try:
+            with sett.edit("data_replacement") as data_replacement:
+                repl = next((
+                    r for r in data_replacement
+                    if r.get("enabled") and item_matches_binding(item, r)
+                ), None)
+                if not repl:
+                    return None
 
-        sep = repl.get("separator") or ":"
-        new_values = values[0].split(sep)
-        if len(new_values) < len(fields):
-            raise Exception(
-                f"в строке данных «{values[0]}» {len(new_values)} значений, "
-                f"а у товара {len(fields)} полей с данными"
-            )
+                values = repl.get("data") or []
+                if not values:
+                    raise Exception("данные для замены закончились")
+                if not fields:
+                    raise Exception("у товара нет полей с данными для замены")
 
-        for field, value in zip(fields, new_values):
-            field.value = value.strip()
+                new_values = values[0].split(repl.get("separator") or ":")
+                if len(new_values) < len(fields):
+                    raise Exception(
+                        f"в строке данных «{values[0]}» {len(new_values)} значений, "
+                        f"а у товара {len(fields)} полей с данными"
+                    )
+                value = values.pop(0)
+                left = len(values)
+        except StorageWriteError as e:
+            # в памяти строка уже снята и запишется позже — к товару её не применяем, чтобы не продать дважды
+            if value is not None:
+                self._report_item_data_problem(
+                    item, value,
+                    "Строка снята из замены данных, но файл не записался на диск, поэтому к товару она не применена. "
+                    "Если после перезапуска бота её нет в списке, верните её вручную"
+                )
+            raise Exception(f"не удалось сохранить замену данных: {e}")
 
-        return repl, values[0], fields
+        for field, new_value in zip(fields, new_values):
+            field.value = new_value.strip()
+        return repl, value, fields, left
 
-    def consume_item_data(self, binding: dict, value: str) -> int:
-        # перечитываем перед списанием: за время запроса тг-бот мог изменить замены
-        data_replacement = sett.get("data_replacement") or []
-        key = binding_key(binding)
-        repl = next(
-            (
-                r for r in data_replacement
-                if binding_key(r) == key and value in (r.get("data") or [])
+    def _report_item_data_problem(self, item: Item | MyItem, value: str, text: str):
+        logger.warning(f"{Fore.LIGHTYELLOW_EX}Замена данных товара «{item.name}», строка «{value}»: {text}")
+        self.log_to_tg(
+            log_text(
+                f'⚠️ Проблема с заменой данных товара <a href="https://playerok.com/products/{item.slug}">«{escape(item.name or "")}»</a>',
+                f"<b>Строка:</b> <code>{escape(value)}</code>\n\n{escape(text)}"
             ),
-            None
+            log_item_kb(item.id)
         )
-        if repl is None:
-            return 0
 
-        repl["data"].remove(value)
-        self.data_replacement = data_replacement
-        sett.set("data_replacement", data_replacement)
-        return len(repl.get("data", []))
+    def release_item_data(self, reserved: tuple, item: Item | MyItem, error: Exception | None = None):
+        binding, value = reserved[0], reserved[1]
+        # без ответа Playerok остаёмся только при RequestSendingError: тогда неизвестно, применились ли данные
+        unclear = isinstance(error, RequestSendingError)
+        if not unclear:
+            key = binding_key(binding)
+            try:
+                with sett.edit("data_replacement") as data_replacement:
+                    same = [r for r in data_replacement if binding_key(r) == key]
+                    repl = next((r for r in same if r.get("enabled")), same[0] if same else None)
+                    if repl is not None:
+                        repl.setdefault("data", []).insert(0, value)
+                        return
+            except StorageWriteError:
+                return # в памяти строка уже вернулась, на диск её допишет хранилище
+
+        self._report_item_data_problem(
+            item, value,
+            "Playerok не ответил вовремя, и неизвестно, применились ли данные к товару. Проверьте товар: если данные "
+            "в нём старые, верните строку в замену данных. Сама она не вернулась, чтобы не попасть второму покупателю"
+            if unclear else
+            "Данные к товару не применились, но записи замены данных для этого товара больше нет, строку вернуть "
+            "некуда. Добавьте её вручную, если она ещё нужна"
+        )
 
     def replace_item_data(self, item: Item | MyItem):
-        prepared = self.prepare_item_data(item)
-        if not prepared:
+        reserved = self.reserve_item_data(item)
+        if not reserved:
             return None
 
-        binding, value, fields = prepared
-        self.account.update_item(item.id, data_fields=fields)
-        return True, self.consume_item_data(binding, value)
+        try:
+            self.account.update_item(item.id, data_fields=reserved[2])
+        except Exception as e:
+            self.release_item_data(reserved, item, e)
+            raise
+        return True, reserved[3]
 
     def publish_restored_item(self, item_id: str, raw_price: int, is_premium: bool, name_frmtd: str):
         time.sleep(1)
@@ -687,7 +750,8 @@ class PlayerokBot:
         )
 
         # премиум товары playerok не даёт восстановить с бесплатным статусом
-        publish_status = self.config["playerok"]["auto_restore_items"]["publish_status"]
+        restore_config = sett.get("config")["playerok"]["auto_restore_items"]
+        publish_status = restore_config["publish_status"]
         if is_premium or publish_status == "premium":
             pr_status = prem_status
             if not pr_status:
@@ -703,7 +767,7 @@ class PlayerokBot:
             if (
                 pr_status.type is PriorityTypes.PREMIUM
                 or not prem_status
-                or not self.config["playerok"]["auto_restore_items"]["premium"]
+                or not restore_config["premium"]
             ):
                 raise e
 
@@ -766,20 +830,22 @@ class PlayerokBot:
         try:
             name_frmtd = item.name[:32] + ("..." if len(item.name) > 32 else "")
             
-            included = item_matches_any_binding(item, self.auto_restore_items["included"])
-            excluded = item_matches_any_binding(item, self.auto_restore_items["excluded"])
+            restore_config = sett.get("config")["playerok"]["auto_restore_items"]
+            bindings = sett.get("auto_restore_items")
+            included = item_matches_any_binding(item, bindings["included"])
+            excluded = item_matches_any_binding(item, bindings["excluded"])
 
             if (
-                self.config["playerok"]["auto_restore_items"]["all"]
+                restore_config["all"]
                 and not excluded
             ) or (
-                not self.config["playerok"]["auto_restore_items"]["all"]
+                not restore_config["all"]
                 and included
             ):
                 is_premium = item.priority is PriorityTypes.PREMIUM
-                if is_premium and not self.config["playerok"]["auto_restore_items"]["premium"]:
+                if is_premium and not restore_config["premium"]:
                     return
-                if not is_premium and not self.config["playerok"]["auto_restore_items"]["free"]:
+                if not is_premium and not restore_config["free"]:
                     return
 
                 if not isinstance(item, MyItem):
@@ -787,15 +853,15 @@ class PlayerokBot:
                     except: return
                     # приоритет мог обновиться, перепроверяем — иначе премиум спишется вопреки настройке
                     is_premium = item.priority is PriorityTypes.PREMIUM
-                    if is_premium and not self.config["playerok"]["auto_restore_items"]["premium"]:
+                    if is_premium and not restore_config["premium"]:
                         return
-                    if not is_premium and not self.config["playerok"]["auto_restore_items"]["free"]:
+                    if not is_premium and not restore_config["free"]:
                         return
 
                 # playerok больше не даёт выставить повторно товары некоторых категорий (аккаунты)
                 recreate = item.may_be_published is False
                 if recreate:
-                    if not self.config["playerok"]["auto_restore_items"]["recreate"]:
+                    if not restore_config["recreate"]:
                         logger.warning(
                             f"{Fore.LIGHTWHITE_EX}«{name_frmtd}» {Fore.WHITE}— "
                             f"{Fore.LIGHTYELLOW_EX}Playerok не даёт выставить этот товар повторно. "
@@ -807,20 +873,26 @@ class PlayerokBot:
                     if item.id in self.recreated_items:
                         return
 
-                    # данные списываем только после успешной публикации, иначе сгорят впустую
-                    prepared = self.prepare_item_data(item)
-                    draft = self.create_item_copy(item)
+                    reserved = self.reserve_item_data(item)
+                    try:
+                        draft = self.create_item_copy(item)
+                    except Exception as e:
+                        if reserved:
+                            self.release_item_data(reserved, item, e)
+                        raise
                     try:
                         new_item, pr_status = self.publish_restored_item(
                             draft.id, item.raw_price, is_premium, name_frmtd
                         )
-                    except Exception:
+                    except Exception as e:
                         # иначе на каждой неудачной попытке будет копиться новый черновик
-                        self.remove_item_quietly(draft.id, name_frmtd, "черновик после неудачной публикации")
+                        removed = self.remove_item_quietly(draft.id, name_frmtd, "черновик после неудачной публикации")
+                        if reserved:
+                            self.release_item_data(reserved, item, None if removed else e)
                         raise
 
                     self.recreated_items.add(item.id)
-                    replaced = (True, self.consume_item_data(*prepared[:2])) if prepared else None
+                    replaced = (True, reserved[3]) if reserved else None
 
                     rebound = rebind_item(item.id, {
                         "id": new_item.id,
@@ -837,14 +909,31 @@ class PlayerokBot:
                     old_removed = self.remove_item_quietly(item.id, name_frmtd, "старый товар после пересоздания")
                     if old_removed:
                         with self.bump_lock:
-                            self.bumped_items.pop(item.id, None)
                             self.item_positions.pop(item.id, None)
+                        try:
+                            with data.edit("bumped_items") as bumped:
+                                bumped.pop(item.id, None)
+                        except StorageWriteError:
+                            pass
                 else:
                     old_removed = True
-                    replaced = self.replace_item_data(item)
-                    new_item, pr_status = self.publish_restored_item(
-                        item.id, item.raw_price, is_premium, name_frmtd
-                    )
+                    reserved = self.reserve_item_data(item)
+                    if reserved:
+                        try:
+                            self.account.update_item(item.id, data_fields=reserved[2])
+                        except Exception as e:
+                            self.release_item_data(reserved, item, e)
+                            raise
+                    try:
+                        new_item, pr_status = self.publish_restored_item(
+                            item.id, item.raw_price, is_premium, name_frmtd
+                        )
+                    except Exception as e:
+                        # товар не выставлен — строку возвращаем, иначе каждая неудачная попытка съест по строке
+                        if reserved:
+                            self.release_item_data(reserved, item, e)
+                        raise
+                    replaced = (True, reserved[3]) if reserved else None
 
                 status_frmtd = "премиум" if pr_status.type is PriorityTypes.PREMIUM else "бесплатный"
                 action_frmtd = "пересоздан" if recreate else "восстановлен"
@@ -863,10 +952,7 @@ class PlayerokBot:
                         if not old_removed else ""
                     )
                 )
-                if (
-                    self.config["playerok"]["notifications"]["enabled"]
-                    and self.config["playerok"]["notifications"]["events"]["item_restored"]
-                ):
+                if self._notify_enabled("item_restored"):
                     self.log_to_tg(
                         log_text(
                             f'{"🆕" if recreate else "♻️"} Товар <a href="https://playerok.com/products/{new_item.slug}">«{item.name}»</a> {action_frmtd} (статус: {status_frmtd})',
@@ -880,10 +966,7 @@ class PlayerokBot:
                 return True
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при восстановлении товара «{name_frmtd}»: {Fore.WHITE}{e}")
-            if (
-                self.config["playerok"]["notifications"]["enabled"]
-                and self.config["playerok"]["notifications"]["events"]["item_restored"]
-            ):
+            if self._notify_enabled("item_restored"):
                 self.log_to_tg(
                     log_text(
                         f'❌ Ошибка при восстановлении товара <a href="https://playerok.com/products/{item.slug}">«{item.name}»</a>',
@@ -909,9 +992,12 @@ class PlayerokBot:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при восстановлении истёкших товаров: {Fore.WHITE}{e}")
 
     def request_withdrawal(self) -> bool:
+        if not self._withdrawal_run_lock.acquire(blocking=False):
+            return False, 0, Exception("Вывод уже создаётся, дождитесь окончания")
+        balance = None
         try:
-            self.config["playerok"]["auto_withdrawal"]["last_time"] = datetime.now().isoformat()
-            sett.set("config", self.config)
+            schedule.mark_run(WITHDRAWAL)
+            withdrawal = sett.get("config")["playerok"]["auto_withdrawal"]
             
             self.account = self.account.get()
 
@@ -919,18 +1005,20 @@ class PlayerokBot:
             if balance <= 500:
                 raise Exception("Слишком маленький баланс. Транзакция должна быть на сумму от 500₽")
             
-            if self.config["playerok"]["auto_withdrawal"]["credentials_type"] == "card":
+            if withdrawal["credentials_type"] == "card":
                 provider = TransactionProviderIds.BANK_CARD_RU
-                account = self.config["playerok"]["auto_withdrawal"]["card_id"]
+                account = withdrawal["card_id"]
                 sbp_bank_member_id = None
-            elif self.config["playerok"]["auto_withdrawal"]["credentials_type"] == "sbp":
+            elif withdrawal["credentials_type"] == "sbp":
                 provider = TransactionProviderIds.SBP
-                account = self.config["playerok"]["auto_withdrawal"]["sbp_phone_number"]
-                sbp_bank_member_id = self.config["playerok"]["auto_withdrawal"]["sbp_bank_id"]
-            elif self.config["playerok"]["auto_withdrawal"]["credentials_type"] == "usdt":
+                account = withdrawal["sbp_phone_number"]
+                sbp_bank_member_id = withdrawal["sbp_bank_id"]
+            elif withdrawal["credentials_type"] == "usdt":
                 provider = TransactionProviderIds.USDT
-                account = self.config["playerok"]["auto_withdrawal"]["usdt_address"]
+                account = withdrawal["usdt_address"]
                 sbp_bank_member_id = None
+            else:
+                raise Exception("Не указаны реквизиты для вывода")
             
             trans = self.account.request_withdrawal(
                 provider=provider,
@@ -944,10 +1032,7 @@ class PlayerokBot:
                 f"— {Fore.YELLOW}транзакция на вывод создана"
             )
 
-            if (
-                self.config["playerok"]["notifications"]["enabled"]
-                and self.config["playerok"]["notifications"]["events"]["withdrawal_requested"]
-            ):
+            if self._notify_enabled("withdrawal_requested"):
                 self.log_to_tg(
                     log_text(f'💳 Транзакция на вывод {balance}₽ успешно создана'),
                     log_transaction_kb(trans.id)
@@ -956,10 +1041,7 @@ class PlayerokBot:
             return True, balance, None
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при создании транзакции на вывод {balance}₽: {Fore.WHITE}{e}")
-            if (
-                self.config["playerok"]["notifications"]["enabled"]
-                and self.config["playerok"]["notifications"]["events"]["withdrawal_requested"]
-            ):
+            if self._notify_enabled("withdrawal_requested"):
                 self.log_to_tg(
                     log_text(
                         f'❌ Ошибка при создании транзакции на вывод {balance}₽',
@@ -968,6 +1050,8 @@ class PlayerokBot:
                     destroy_kb()
                 )
             return False, 0, e
+        finally:
+            self._withdrawal_run_lock.release()
 
 
     def log_new_message(self, message: ChatMessage, chat: Chat):
@@ -1025,110 +1109,58 @@ class PlayerokBot:
 
 
     def _event_datetime(self, latest_event_time, event_interval):
-        if latest_event_time:
-            return (
-                datetime.fromisoformat(latest_event_time) 
-                + timedelta(seconds=event_interval)
-            )
-        else:
+        last_time = to_timestamp(latest_event_time)
+        if last_time is None:
             return datetime.now()
+        return datetime.fromtimestamp(last_time + event_interval)
+
+    def _update_title(self):
+        balance = self.account.profile.balance.value if self.account.profile.balance is not None else "?"
+        set_title(f"Playerok Universal v{VERSION} | {self.account.username}: {balance}₽")
+
+    def _bump_tick(self):
+        config = sett.get("config")
+        bump_config = config["playerok"]["auto_bump_items"]
+        if not bump_config["enabled"]:
+            return
+        if bump_config["mode"] == "position":
+            if get_current_bump_position(config) > 0 and schedule.is_due(BUMP_CHECK, bump_config["check_interval"] or 120):
+                self.check_items_positions()
+        else:
+            interval = get_current_bump_interval(config)
+            if interval > 0 and schedule.is_due(BUMP, interval):
+                self.bump_items()
+
+    def _withdrawal_tick(self):
+        withdrawal = sett.get("config")["playerok"]["auto_withdrawal"]
+        if withdrawal["enabled"] and withdrawal["interval"] > 0 and schedule.is_due(WITHDRAWAL, withdrawal["interval"]):
+            self.request_withdrawal()
+
+    def _restore_expired_tick(self):
+        if sett.get("config")["playerok"]["auto_restore_items"]["expired"]:
+            self.restore_expired_items()
 
     async def _on_playerok_bot_init(self):
-        def endless_loop():
-            while True:
-                balance = self.account.profile.balance.value if self.account.profile.balance is not None else "?"
-                set_title(f"Playerok Universal v{VERSION} | {self.account.username}: {balance}₽")
-                
-                if sett.get("config") != self.config: 
-                    self.config = sett.get("config")
-                if sett.get("messages") != self.messages: 
-                    self.messages = sett.get("messages")
-                if sett.get("custom_commands") != self.custom_commands: 
-                    self.custom_commands = sett.get("custom_commands")
-                if sett.get("auto_deliveries") != self.auto_deliveries: 
-                    self.auto_deliveries = sett.get("auto_deliveries")
-                if sett.get("auto_restore_items") != self.auto_restore_items: 
-                    self.auto_restore_items = sett.get("auto_restore_items")
-                if sett.get("auto_complete_deals") != self.auto_complete_deals: 
-                    self.auto_complete_deals = sett.get("auto_complete_deals")
-                if sett.get("auto_bump_items") != self.auto_bump_items:
-                    self.auto_bump_items = sett.get("auto_bump_items")
-                if sett.get("data_replacement") != self.data_replacement:
-                    self.data_replacement = sett.get("data_replacement")
+        if self._loops_started:
+            return
+        self._loops_started = True
 
-                if data.get("initialized_users") != self.initialized_users: 
-                    data.set("initialized_users", self.initialized_users)
-                if data.get("saved_items") != self.saved_items: 
-                    data.set("saved_items", self.saved_items)
-                if data.get("cached_orders") != self.cached_orders:
-                    data.set("cached_orders", self.cached_orders)
-                with self.bump_lock:
-                    bumped_items = dict(self.bumped_items)
-                if data.get("bumped_items") != bumped_items:
-                    data.set("bumped_items", bumped_items)
-                
-                time.sleep(3)
+        # время переносим до старта циклов, иначе поднятие и вывод сработают как в первый раз
+        try:
+            if migrate_config_times(sett.get("config")):
+                logger.info(f"{Fore.LIGHTWHITE_EX}Время последнего поднятия и вывода перенесено в {SCHEDULE.path}")
+        except Exception as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Не удалось перенести время поднятия и вывода: {Fore.WHITE}{e}")
 
-        def refresh_account_loop():
-            while True:
-                time.sleep(1800)
-                self.refresh_account()
-
-        def check_banned_loop():
-            while True:
-                self.check_banned()
-                time.sleep(900)
-
-        def restore_expired_items_loop():
-            while True:
-                if self.config["playerok"]["auto_restore_items"]["expired"]:
-                    self.restore_expired_items()
-                time.sleep(45)
-
-        def bump_items_loop():
-            while True:
-                bump_config = self.config["playerok"]["auto_bump_items"]
-                if bump_config["enabled"]:
-                    if bump_config["mode"] == "position":
-                        position = get_current_bump_position(self.config)
-                        if (
-                            position > 0
-                            and self._do_call_event(
-                                bump_config["last_check_time"],
-                                bump_config["check_interval"] or 120
-                            )
-                        ):
-                            self.check_items_positions()
-                    else:
-                        interval = get_current_bump_interval(self.config)
-                        if (
-                            interval > 0
-                            and self._do_call_event(
-                                bump_config["last_time"],
-                                interval
-                            )
-                        ):
-                            self.bump_items()
-                time.sleep(3)
-
-        def withdrawal_loop():
-            while True:
-                if (
-                    self.config["playerok"]["auto_withdrawal"]["enabled"]
-                    and self._do_call_event(
-                        self.config["playerok"]["auto_withdrawal"]["last_time"],
-                        self.config["playerok"]["auto_withdrawal"]["interval"]
-                    )
-                ):
-                    self.request_withdrawal()
-                time.sleep(3)
-
-        Thread(target=endless_loop, daemon=True).start()
-        Thread(target=refresh_account_loop, daemon=True).start()
-        Thread(target=check_banned_loop, daemon=True).start()
-        Thread(target=restore_expired_items_loop, daemon=True).start()
-        Thread(target=bump_items_loop, daemon=True).start()
-        Thread(target=withdrawal_loop, daemon=True).start()
+        stop = self.stop_event
+        run_loop("playerok-title", self._update_title, 3, stop)
+        run_loop("playerok-copies", self._stored.tick, 3, stop)
+        run_loop("playerok-refresh", self.refresh_account, 1800, stop, first_delay=1800)
+        run_loop("playerok-banned", self.check_banned, 900, stop)
+        run_loop("playerok-restore-expired", self._restore_expired_tick, 45, stop)
+        run_loop("playerok-bump", self._bump_tick, 3, stop)
+        run_loop("playerok-withdrawal", self._withdrawal_tick, 3, stop)
+        self._report_pending_deliveries()
 
     def chat_username(self, chat) -> str | None:
         try:
@@ -1156,7 +1188,8 @@ class PlayerokBot:
 
     def handle_blacklisted_deal(self, event: NewDealEvent, entry: dict):
         refunded = False
-        if self.config["playerok"]["blacklist"]["auto_refund"]:
+        config = sett.get("config")["playerok"]
+        if config["blacklist"]["auto_refund"]:
             try:
                 self.account.update_deal(event.deal.id, ItemDealStatuses.ROLLED_BACK)
                 refunded = True
@@ -1175,7 +1208,7 @@ class PlayerokBot:
             f"{Fore.LIGHTRED_EX}Сделка {event.deal.id} от покупателя {Fore.LIGHTWHITE_EX}{event.deal.user.username} "
             f"{Fore.LIGHTRED_EX}из чёрного списка {Fore.WHITE}— {'возвращена' if refunded else 'модули её не обрабатывают'}"
         )
-        if self.config["playerok"]["notifications"]["enabled"]:
+        if config["notifications"]["enabled"]:
             reason = escape(entry.get("reason") or "") or "не указана"
             self.log_to_tg(
                 log_text(
@@ -1189,6 +1222,18 @@ class PlayerokBot:
                 log_blacklisted_deal_kb(event.chat.id, event.deal.id, refunded)
             )
 
+    def _initialize_user(self, user_id) -> bool:
+        if user_id in (data.get("initialized_users") or []):
+            return False
+        try:
+            with data.edit("initialized_users") as users:
+                if user_id in users:
+                    return False
+                users.append(user_id)
+        except StorageWriteError:
+            pass
+        return True
+
     async def _on_new_message(self, event: NewMessageEvent):
         if not event.message.user:
             return
@@ -1200,16 +1245,17 @@ class PlayerokBot:
 
         is_support_chat = event.chat.id in (self.account.system_chat_id, self.account.support_chat_id)
         blacklisted = not is_support_chat and is_blacklisted(self.chat_username(event.chat))
+        notifications = sett.get("config")["playerok"]["notifications"]
         if (
-            self.config["playerok"]["notifications"]["enabled"]
-            and (self.config["playerok"]["notifications"]["events"]["new_user_message"] 
-            or self.config["playerok"]["notifications"]["events"]["new_system_message"])
+            notifications["enabled"]
+            and (notifications["events"]["new_user_message"] 
+            or notifications["events"]["new_system_message"])
         ):
             if (
-                self.config["playerok"]["notifications"]["events"]["new_user_message"] 
+                notifications["events"]["new_user_message"] 
                 and not is_support_chat
             ) or (
-                self.config["playerok"]["notifications"]["events"]["new_system_message"] 
+                notifications["events"]["new_system_message"] 
                 and is_support_chat
             ): 
                 text = event.message.text or ""
@@ -1235,10 +1281,11 @@ class PlayerokBot:
             and not blacklisted
             and event.message.text is not None
         ):
-            if event.message.user.id not in self.initialized_users:
-                self.initialized_users.append(event.message.user.id)
-            
-            elif event.message.text.lower() in ("!продавец", "!seller"):
+            if self._initialize_user(event.message.user.id):
+                return
+
+            custom_commands = sett.get("custom_commands")
+            if event.message.text.lower() in ("!продавец", "!seller"):
                 asyncio.run_coroutine_threadsafe(
                     get_telegram_bot().call_seller(event.message.user.username, event.chat.id), 
                     get_telegram_bot_loop()
@@ -1249,9 +1296,9 @@ class PlayerokBot:
                     chat=msg_chat(event.chat)
                 ))
             
-            elif event.message.text.lower() in [key.lower() for key in self.custom_commands.keys()]:
+            elif event.message.text.lower() in [key.lower() for key in custom_commands.keys()]:
                 msg = self._format_msg_text(
-                    "\n".join(self.custom_commands[event.message.text]),
+                    "\n".join(custom_commands[event.message.text]),
                     account=msg_account(self.account.profile),
                     user=msg_user_from_chat(event.chat),
                     chat=msg_chat(event.chat)
@@ -1264,10 +1311,7 @@ class PlayerokBot:
         
         self.log_new_review(event.deal)
         
-        if (
-            self.config["playerok"]["notifications"]["enabled"] 
-            and self.config["playerok"]["notifications"]["events"]["new_review"]
-        ):
+        if self._notify_enabled("new_review"):
             text_frmtd = f"<blockquote>{event.deal.review.text}</blockquote>" if event.deal.review.text else "<i>Без текста</i>"
             self.log_to_tg(
                 log_text(
@@ -1304,10 +1348,7 @@ class PlayerokBot:
                 item=msg_item(event.deal.item)
             ))
 
-        if (
-            self.config["playerok"]["notifications"]["enabled"] 
-            and self.config["playerok"]["notifications"]["events"]["new_problem"]
-        ):
+        if self._notify_enabled("new_problem"):
             self.log_to_tg(
                 log_text(
                     f'🤬 Новая проблема в <a href="https://playerok.com/deal/{event.deal.id}">сделке</a>', 
@@ -1341,6 +1382,111 @@ class PlayerokBot:
             item=msg_item(event.deal.item)
         ))
 
+    def _deliver_piece(self, event: NewDealEvent, auto_delivery: dict) -> bool:
+        username = event.deal.user.username or "?"
+        key = binding_key(auto_delivery)
+        pending_id = f"{event.deal.id}:{time.time_ns()}"
+        good = None
+        # товар снимаем с остатка и записываем до отправки: две сделки подряд не получат один и тот же товар
+        try:
+            with sett.edit("auto_deliveries") as deliveries:
+                entry = next((d for d in deliveries if d.get("piece") and binding_key(d) == key), None)
+                goods = (entry or {}).get("goods") or []
+                while goods and not str(goods[0]).strip(): # пустые строки остатка покупателю не шлём
+                    goods.pop(0)
+                if goods:
+                    good = str(goods.pop(0))
+                    left = len(goods)
+        except StorageWriteError as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Товар по сделке {event.deal.id} не выдан: {Fore.WHITE}{e}")
+            self._report_delivery_problem(
+                event.deal.id, username, good,
+                "товар снят с остатка, но остаток не записался на диск, поэтому товар не отправлен. "
+                "Выдайте его вручную и проверьте остаток после перезапуска бота"
+            )
+            return False
+        if good is None:
+            self._report_delivery_problem(event.deal.id, username, None, "товары в поштучной авто-выдаче закончились, покупатель ничего не получил")
+            return False
+
+        try:
+            with data.edit("delivery_pending", SYSTEM_DATA) as pending:
+                pending[pending_id] = {"deal_id": event.deal.id, "username": username, "good": good, "at": time.time()}
+        except StorageWriteError as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Товар по сделке {event.deal.id} не выдан: {Fore.WHITE}{e}")
+            self._report_delivery_problem(event.deal.id, username, good, "товар снят с остатка, но не отправлен — выдайте его вручную")
+            return False
+
+        try:
+            mess = self.send_message(event.chat.id, good)
+        except Exception as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при выдаче товара по сделке {event.deal.id}: {Fore.WHITE}{e}")
+            mess = None
+        try:
+            with data.edit("delivery_pending", SYSTEM_DATA) as pending:
+                pending.pop(pending_id, None)
+        except StorageWriteError:
+            pass
+
+        if mess:
+            logger.info(
+                f"{Fore.YELLOW}Покупателю {Fore.LIGHTYELLOW_EX}{username} "
+                f"{Fore.YELLOW}выдан товар {Fore.LIGHTYELLOW_EX}«{good}»{Fore.YELLOW}. "
+                f"Остаток: {Fore.LIGHTYELLOW_EX}{left}"
+            )
+            return True
+        # сообщение могло уйти, даже если Playerok не ответил — в остаток не возвращаем, чтобы не выдать товар дважды
+        self._report_delivery_problem(
+            event.deal.id, username, good,
+            "не удалось подтвердить отправку. Проверьте чат: если товара там нет, выдайте его вручную. "
+            "В остаток он не возвращён, чтобы не выдать его второму покупателю"
+        )
+        return False
+
+    def _report_delivery_problem(self, deal_id: str, username: str, good: str | None, text: str):
+        logger.warning(
+            f"{Fore.LIGHTYELLOW_EX}Авто-выдача по сделке {deal_id} ({username}): {text}"
+            + (f"{Fore.WHITE}. Товар: {good}" if good is not None else "")
+        )
+        self.log_to_tg(
+            log_text(
+                f'⚠️ Проблема с авто-выдачей в <a href="https://playerok.com/deal/{deal_id}">сделке</a>',
+                f"<b>👤 Покупатель:</b> {escape(username)}"
+                + (f"\n<b>📦 Товар:</b> <code>{escape(str(good))}</code>" if good is not None else "")
+                + f"\n\n{escape(text)}"
+            ),
+            log_deal_kb(deal_id, None)
+        )
+
+    def _report_pending_deliveries(self):
+        # бот выключился между резервом товара и отправкой — сообщаем, что проверить.
+        # записи этого запуска не трогаем: их выдача ещё идёт
+        pending = data.get("delivery_pending", SYSTEM_DATA) or {}
+        reported = []
+        for pending_id, entry in pending.items():
+            try:
+                if not isinstance(entry, dict):
+                    entry = {"good": entry}
+                at = entry.get("at")
+                if isinstance(at, (int, float)) and at >= STARTED_AT:
+                    continue
+                self._report_delivery_problem(
+                    entry.get("deal_id", "?"), entry.get("username", "?"), entry.get("good"),
+                    "бот выключился во время выдачи. Проверьте чат: если товара там нет, выдайте его вручную"
+                )
+            except Exception as e:
+                logger.error(f"{Fore.LIGHTRED_EX}Не удалось сообщить о незавершённой выдаче: {Fore.WHITE}{e}")
+                continue
+            reported.append(pending_id)
+        if not reported:
+            return
+        try:
+            with data.edit("delivery_pending", SYSTEM_DATA) as left:
+                for pending_id in reported:
+                    left.pop(pending_id, None)
+        except StorageWriteError:
+            pass
+
     async def _on_new_deal(self, event: NewDealEvent):
         if event.deal.user.id == self.account.id:
             return
@@ -1348,14 +1494,18 @@ class PlayerokBot:
         try: event.deal.item = self.account.get_item(event.deal.item.id)
         except: pass
 
-        self.cached_orders[event.deal.id] = {
-            "id": event.deal.id,
-            "price": event.deal.item.price,
-            "status": event.deal.status.name,
-            "date": datetime.now(pytz.timezone("Europe/Moscow")).isoformat(),
-            "item_id": event.deal.item.id,
-            "item_name": event.deal.item.name
-        }
+        try:
+            with data.edit("cached_orders") as orders:
+                orders[event.deal.id] = {
+                    "id": event.deal.id,
+                    "price": event.deal.item.price,
+                    "status": event.deal.status.name,
+                    "date": datetime.now(pytz.timezone("Europe/Moscow")).isoformat(),
+                    "item_id": event.deal.item.id,
+                    "item_name": event.deal.item.name
+                }
+        except StorageWriteError:
+            pass
         
         self.log_new_deal(event.deal)
 
@@ -1363,10 +1513,7 @@ class PlayerokBot:
         if blacklist_entry:
             return self.handle_blacklisted_deal(event, blacklist_entry)
 
-        if (
-            self.config["playerok"]["notifications"]["enabled"] 
-            and self.config["playerok"]["notifications"]["events"]["new_deal"]
-        ):
+        if self._notify_enabled("new_deal"):
             self.log_to_tg(
                 log_text(
                     f'📋 Новая <a href="https://playerok.com/deal/{event.deal.id}">сделка</a>', 
@@ -1386,10 +1533,7 @@ class PlayerokBot:
         ))
         
         is_support_chat = event.chat.id in (self.account.system_chat_id, self.account.support_chat_id)
-        if (
-            event.deal.user.id not in self.initialized_users
-            and not is_support_chat
-        ):
+        if not is_support_chat and self._initialize_user(event.deal.user.id):
             self.send_message(event.chat.id, self.msg(
                 "first_message", 
                 user=msg_user_from_chat(event.chat),
@@ -1397,27 +1541,19 @@ class PlayerokBot:
                 deal=msg_deal(event.deal),
                 item=msg_item(event.deal.item)
             ))
-            self.initialized_users.append(event.deal.user.id)
                 
-        for i, auto_delivery in enumerate(list(self.auto_deliveries)):
+        # привязки по фразам сверяются с названием — без него выдача молча пропустится
+        if not event.deal.item.name:
+            try: event.deal.item = self.account.get_item(event.deal.item.id)
+            except: pass
+
+        delivered = True
+        for auto_delivery in sett.get("auto_deliveries") or []:
             if not item_matches_binding(event.deal.item, auto_delivery):
                 continue
 
-            piece = auto_delivery.get("piece", False)
-            if piece:
-                goods = auto_delivery.get("goods", [])
-                try: good = goods[0]
-                except: continue
-
-                mess = self.send_message(event.chat.id, good)
-                if mess:
-                    logger.info(
-                        f"{Fore.YELLOW}Покупателю {Fore.LIGHTYELLOW_EX}{event.deal.user.username or '?'} "
-                        f"{Fore.YELLOW}выдан товар {Fore.LIGHTYELLOW_EX}«{good}»{Fore.YELLOW}. "
-                        f"Остаток: {Fore.LIGHTYELLOW_EX}{len(goods)-1}"
-                    )
-                    self.auto_deliveries[i]["goods"].pop(goods.index(good))
-                    sett.set("auto_deliveries", self.auto_deliveries)
+            if auto_delivery.get("piece", False):
+                delivered = self._deliver_piece(event, auto_delivery) and delivered
             else:
                 msg = auto_delivery.get("message", "")
                 if msg:
@@ -1428,19 +1564,26 @@ class PlayerokBot:
                             f"{Fore.YELLOW}отправлено сообщение авто-выдачи {Fore.LIGHTYELLOW_EX}«{' '.join(msg)}»"
                         )
         
-        if self.config["playerok"]["auto_complete_deals"]["enabled"]:
+        complete_config = sett.get("config")["playerok"]["auto_complete_deals"]
+        if complete_config["enabled"] and not delivered:
+            logger.warning(
+                f"{Fore.LIGHTYELLOW_EX}Сделка не подтверждена автоматически: авто-выдача не прошла "
+                f"{Fore.WHITE}(https://playerok.com/deal/{event.deal.id})"
+            )
+        elif complete_config["enabled"]:
             if not event.deal.item.name:
                 try: event.deal.item = self.account.get_item(event.deal.item.id)
                 except: return
 
-            included = item_matches_any_binding(event.deal.item, self.auto_complete_deals["included"])
-            excluded = item_matches_any_binding(event.deal.item, self.auto_complete_deals["excluded"])
+            bindings = sett.get("auto_complete_deals")
+            included = item_matches_any_binding(event.deal.item, bindings["included"])
+            excluded = item_matches_any_binding(event.deal.item, bindings["excluded"])
 
             if (
-                self.config["playerok"]["auto_complete_deals"]["all"]
+                complete_config["all"]
                 and not excluded
             ) or (
-                not self.config["playerok"]["auto_complete_deals"]["all"]
+                not complete_config["all"]
                 and included
             ):
                 self.account.update_deal(event.deal.id, ItemDealStatuses.SENT)
@@ -1453,7 +1596,7 @@ class PlayerokBot:
         if event.deal.user.id == self.account.id:
             return
         
-        if self.config["playerok"]["auto_restore_items"]["sold"]:
+        if sett.get("config")["playerok"]["auto_restore_items"]["sold"]:
             if not event.deal.item.name:
                 event.deal.item = self.account.get_item(event.deal.item.id)
                 time.sleep(1)
@@ -1494,8 +1637,13 @@ class PlayerokBot:
         if event.deal.user.id == self.account.id:
             return
         
-        if event.deal.status and event.deal.id in self.cached_orders:
-            self.cached_orders[event.deal.id]["status"] = event.deal.status.name
+        if event.deal.status:
+            try:
+                with data.edit("cached_orders") as orders:
+                    if event.deal.id in orders:
+                        orders[event.deal.id]["status"] = event.deal.status.name
+            except StorageWriteError:
+                pass
         
         status_frmtd = "Неизвестный"
         if event.deal.status is ItemDealStatuses.PAID: 
@@ -1510,10 +1658,7 @@ class PlayerokBot:
             status_frmtd = "Возврат"
 
         self.log_deal_status_changed(event.deal, status_frmtd)
-        if (
-            self.config["playerok"]["notifications"]["enabled"] 
-            and self.config["playerok"]["notifications"]["events"]["deal_status_changed"]
-        ):
+        if self._notify_enabled("deal_status_changed"):
             self.log_to_tg(
                 log_text(f'🔃 Статус <a href="https://playerok.com/deal/{event.deal.id}/">сделки</a> изменился на «{status_frmtd}»'),
                 log_deal_kb(event.deal.id, event.chat.id if event.chat else None)
@@ -1556,7 +1701,7 @@ class PlayerokBot:
         rows.append(("Активные продажи", profile.stats.deals.outgoing.total - profile.stats.deals.outgoing.finished))
         rows.append(("Активные покупки", profile.stats.deals.incoming.total - profile.stats.deals.incoming.finished))
 
-        proxy = self.config["playerok"]["api"]["proxy"]
+        proxy = sett.get("config")["playerok"]["api"]["proxy"]
         if proxy:
             if "@" in proxy:
                 user, password = proxy.split("@")[0].split(":")
@@ -1601,7 +1746,7 @@ class PlayerokBot:
         await call_bot_event("ON_PLAYEROK_BOT_INIT", [self])
 
     async def _start_v2_engine(self) -> bool:
-        engine = str(self.config["playerok"]["api"].get("engine") or "v2").lower()
+        engine = str(sett.get("config")["playerok"]["api"].get("engine") or "v2").lower()
         if engine != "v2" or self.runtime is not None:
             if engine != "v2":
                 logger.info(f"{Fore.LIGHTWHITE_EX}События Playerok — старый движок (legacy), выбран в конфиге")

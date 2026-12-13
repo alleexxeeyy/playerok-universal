@@ -185,27 +185,22 @@ def private_module_commands() -> set[str]:
 
 
 def add_signed_chat(chat_id: int, title: str, added_by: int) -> bool:
-    config = sett.get("config")
-    chats = config["telegram"]["bot"].setdefault("signed_chats", [])
-    if any(chat["id"] == chat_id for chat in chats):
-        return False
-    chats.append({"id": chat_id, "title": title, "added_by": added_by})
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        chats = config["telegram"]["bot"].setdefault("signed_chats", [])
+        if any(chat["id"] == chat_id for chat in chats):
+            return False
+        chats.append({"id": chat_id, "title": title, "added_by": added_by})
     return True
 
 
 def revoke_chat(chat_id: int) -> bool:
-    config = sett.get("config")
-    chats = config["telegram"]["bot"].get("signed_chats") or []
-    left = [chat for chat in chats if chat["id"] != chat_id]
-    notifications = config["playerok"]["notifications"]
-    moved = str(notifications["chat_id"]) == str(chat_id)
-    if moved:
-        notifications["chat_id"] = "" # уведомления вернутся владельцам в личку
-    if len(left) == len(chats) and not moved:
-        return False
-    config["telegram"]["bot"]["signed_chats"] = left
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        chats = config["telegram"]["bot"].get("signed_chats") or []
+        left = [chat for chat in chats if chat["id"] != chat_id]
+        notifications = config["playerok"]["notifications"]
+        if str(notifications["chat_id"]) == str(chat_id):
+            notifications["chat_id"] = "" # уведомления вернутся владельцам в личку
+        config["telegram"]["bot"]["signed_chats"] = left
     return len(left) != len(chats)
 
 
@@ -219,35 +214,32 @@ def chats_added_by(user_id: int) -> list[int]:
 
 def migrate_chat(old_id: int, new_id: int) -> bool:
     # группа стала супергруппой — у неё новый id, доверие и чат уведомлений переезжают за ней
-    config = sett.get("config")
-    chats = config["telegram"]["bot"].get("signed_chats") or []
     changed = False
-    if any(chat["id"] == old_id for chat in chats):
-        if any(chat["id"] == new_id for chat in chats):
-            chats = [chat for chat in chats if chat["id"] != old_id]
-        else:
-            for chat in chats:
-                if chat["id"] == old_id:
-                    chat["id"] = new_id
-                    chat["migrated_at"] = time.time() # вступление в новый чат может прийти от не-владельца — это не повод выходить
-        config["telegram"]["bot"]["signed_chats"] = chats
-        changed = True
-    notifications = config["playerok"]["notifications"]
-    if str(notifications["chat_id"]) == str(old_id):
-        notifications["chat_id"] = str(new_id) # в конфиге строка: restore_config откатит int на дефолт
-        changed = True
-    if changed:
-        sett.set("config", config)
+    with sett.edit("config") as config:
+        chats = config["telegram"]["bot"].get("signed_chats") or []
+        if any(chat["id"] == old_id for chat in chats):
+            if any(chat["id"] == new_id for chat in chats):
+                chats = [chat for chat in chats if chat["id"] != old_id]
+            else:
+                for chat in chats:
+                    if chat["id"] == old_id:
+                        chat["id"] = new_id
+                        chat["migrated_at"] = time.time() # вступление в новый чат может прийти от не-владельца — это не повод выходить
+            config["telegram"]["bot"]["signed_chats"] = chats
+            changed = True
+        notifications = config["playerok"]["notifications"]
+        if str(notifications["chat_id"]) == str(old_id):
+            notifications["chat_id"] = str(new_id) # в конфиге строка: restore_config откатит int на дефолт
+            changed = True
     return changed
 
 
 def add_signed_user(user_id: int) -> bool:
-    config = sett.get("config")
-    users = config["telegram"]["bot"]["signed_users"]
-    if user_id in users:
-        return False
-    users.append(user_id)
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        users = config["telegram"]["bot"]["signed_users"]
+        if user_id in users:
+            return False
+        users.append(user_id)
     forget_request(user_id)
     data.set("owner_link", {}, SYSTEM_DATA) # владелец появился — ссылка больше не нужна, даже если вошли старым паролем
     return True
@@ -256,11 +248,10 @@ def add_signed_user(user_id: int) -> bool:
 def get_owner_code() -> str:
     # код лежит в файле, а не в памяти: ссылку печатает `pluniversal setup`, а принимает уже запущенный сервис
     os.makedirs(os.path.dirname(OWNER_LINK.path), exist_ok=True)
-    link = data.get("owner_link", SYSTEM_DATA) or {}
-    if not link.get("code"):
-        link = {"code": secrets.token_urlsafe(16)}
-        data.set("owner_link", link, SYSTEM_DATA)
-    return link["code"]
+    with data.edit("owner_link", SYSTEM_DATA) as link:
+        if not link.get("code"):
+            link["code"] = secrets.token_urlsafe(16)
+        return link["code"]
 
 
 def get_owner_link(bot_username: str) -> str:
@@ -270,10 +261,11 @@ def get_owner_link(bot_username: str) -> str:
 def claim_owner(user_id: int, code: str) -> bool:
     if get_signed_users():
         return False
-    link = data.get("owner_link", SYSTEM_DATA) or {}
-    if not link.get("code") or not secrets.compare_digest(link["code"].encode(), (code or "").encode()):
-        return False
-    data.set("owner_link", {}, SYSTEM_DATA)
+    # код одноразовый: двое с одной ссылкой одновременно владельцами не станут
+    with data.edit("owner_link", SYSTEM_DATA) as link:
+        if not link.get("code") or not secrets.compare_digest(link["code"].encode(), (code or "").encode()):
+            return False
+        link.clear()
     add_signed_user(user_id)
     return True
 
@@ -298,13 +290,19 @@ def can_request_access(user_id: int) -> bool:
     return get_request(user_id) is None
 
 
+def _drop_expired(requests: dict):
+    now = time.time()
+    for key in [k for k, v in requests.items() if now - v.get("time", 0) >= REQUEST_COOLDOWN]:
+        del requests[key]
+
+
 def remember_request(user_id: int, username: str | None, name: str | None):
-    requests = _get_requests()
-    requests[str(user_id)] = {"time": time.time(), "username": username, "name": name}
-    data.set("access_requests", requests, SYSTEM_DATA)
+    with data.edit("access_requests", SYSTEM_DATA) as requests:
+        _drop_expired(requests)
+        requests[str(user_id)] = {"time": time.time(), "username": username, "name": name}
 
 
 def forget_request(user_id: int):
-    requests = _get_requests()
-    if requests.pop(str(user_id), None) is not None:
-        data.set("access_requests", requests, SYSTEM_DATA)
+    with data.edit("access_requests", SYSTEM_DATA) as requests:
+        _drop_expired(requests)
+        requests.pop(str(user_id), None)

@@ -537,6 +537,51 @@ def binding_title(entry, empty: str = "❌ Не указано") -> str:
     return empty
 
 
+def _binding_keys(entry) -> set:
+    keys = set()
+    for bound in binding_items(entry):
+        if bound.get("id"): keys.add(("id", bound["id"]))
+        if bound.get("slug"): keys.add(("slug", bound["slug"]))
+    return keys
+
+
+def bindings_overlap(a, b) -> bool:
+    if _binding_keys(a) & _binding_keys(b):
+        return True
+    names_a = [str(bound["name"]).lower() for bound in binding_items(a) if bound.get("name")]
+    names_b = [str(bound["name"]).lower() for bound in binding_items(b) if bound.get("name")]
+    phrases_a = [phrase.lower() for phrase in binding_phrases(a)]
+    phrases_b = [phrase.lower() for phrase in binding_phrases(b)]
+    if any(phrase in name for phrase in phrases_b for name in names_a):
+        return True
+    if any(phrase in name for phrase in phrases_a for name in names_b):
+        return True
+    # фраза внутри другой фразы — любой товар со второй попадёт под обе
+    return any(pa in pb or pb in pa for pa in phrases_a for pb in phrases_b)
+
+
+def piece_delivery_conflicts(entry, entries: list, skip: int | None = None) -> list[int]:
+    # у товара одна поштучная выдача, иначе покупатель получит по товару из каждой
+    return [
+        index for index, other in enumerate(entries or [])
+        if index != skip
+        and isinstance(other, dict)
+        and other.get("piece", False)
+        and bindings_overlap(entry, other)
+    ]
+
+
+def piece_conflict_text(entries: list, conflicts: list[int]) -> str:
+    title = binding_title(entries[conflicts[0]])
+    if len(title) > 60:
+        title = title[:57] + "..."
+    more = f" и ещё в {len(conflicts) - 1}" if len(conflicts) > 1 else ""
+    return (
+        f"Товар уже выдаётся поштучно в авто-выдаче «{title}»{more}. "
+        f"У одного товара может быть только одна поштучная авто-выдача"
+    )
+
+
 def _rebind_in_obj(obj, old_id: str, new: dict) -> int:
     changed = 0
     if isinstance(obj, dict):

@@ -2,7 +2,9 @@ from aiogram import types, Router, F
 from aiogram.fsm.context import FSMContext
 
 from settings import Settings as sett
-from utils import binding_links
+from html import escape
+
+from utils import binding_links, piece_delivery_conflicts, piece_conflict_text
 
 from .. import templates as templ
 from .. import states
@@ -138,6 +140,10 @@ async def handler_waiting_for_auto_delivery_items(message: types.Message, state:
         )
 
         with sett.edit("auto_deliveries") as auto_deliveries:
+            if auto_deliveries[index].get("piece", False):
+                conflicts = piece_delivery_conflicts({"items": items}, auto_deliveries, index)
+                if conflicts:
+                    raise Exception(f"❌ {escape(piece_conflict_text(auto_deliveries, conflicts))}")
             auto_deliveries[index]["items"] = items
             auto_deliveries[index].pop("keyphrases", None)
         

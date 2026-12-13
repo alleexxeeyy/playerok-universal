@@ -30,7 +30,7 @@ from .pagination import *
 from .page import *
 from .actions_playerok import *
 
-from utils import parse_date
+from utils import parse_date, piece_delivery_conflicts, piece_conflict_text
 
 
 router = Router()
@@ -450,6 +450,11 @@ async def callback_set_new_deliv_piece(callback: CallbackQuery, callback_data: c
     last_page = data.get("last_page", 0)
     
     value = callback_data.val
+    if value:
+        auto_deliveries = sett.get("auto_deliveries") or []
+        conflicts = piece_delivery_conflicts({"items": data.get("new_auto_delivery_items") or []}, auto_deliveries)
+        if conflicts:
+            return await notify(callback, f"❌ {piece_conflict_text(auto_deliveries, conflicts)}", alert=True)
     await state.update_data(new_auto_delivery_piece=value)
     
     if value:
@@ -926,6 +931,9 @@ async def callback_add_new_auto_delivery(callback: CallbackQuery, state: FSMCont
             )
         
         with sett.edit("auto_deliveries") as auto_deliveries:
+            conflicts = piece_delivery_conflicts({"items": items}, auto_deliveries) if piece else []
+            if conflicts:
+                raise Exception(f"❌ {escape(piece_conflict_text(auto_deliveries, conflicts))}")
             auto_deliveries.append({
                 "piece": piece,
                 "items": items, 

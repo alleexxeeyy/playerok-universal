@@ -13,7 +13,8 @@ from settings import Settings as sett
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states as states
-from ..helpful import throw_float_message
+from ..helpful import throw_float_message, notify
+from utils import piece_delivery_conflicts, piece_conflict_text
 from .pagination import callback_blacklist_pagination
 from ..callback_handlers.page import (
     callback_message_page,
@@ -196,8 +197,16 @@ async def callback_switch_auto_delivery_piece(callback: CallbackQuery, state: FS
             callback, calls.AutoDeliveriesPagination(page=last_page), state
         )
 
+    conflict = None
     with sett.edit("auto_deliveries") as auto_deliveries:
-        auto_deliveries[index]["piece"] = not auto_deliveries[index].get("piece", False)
+        entry = auto_deliveries[index]
+        conflicts = [] if entry.get("piece", False) else piece_delivery_conflicts(entry, auto_deliveries, index)
+        if conflicts:
+            conflict = piece_conflict_text(auto_deliveries, conflicts)
+        else:
+            entry["piece"] = not entry.get("piece", False)
+    if conflict:
+        return await notify(callback, f"❌ {conflict}", alert=True)
 
     return await callback_auto_delivery_page(
         callback, calls.AutoDeliveryPage(index=index), state

@@ -683,6 +683,11 @@ class PlayerokBot:
                 )
             raise Exception(f"не удалось сохранить замену данных: {e}")
 
+        if len(new_values) > len(fields):
+            logger.info(
+                f"{Fore.YELLOW}Замена данных товара «{item.name}»: в строке {len(new_values)} значений, "
+                f"а полей {len(fields)} — лишние отброшены"
+            )
         for field, new_value in zip(fields, new_values):
             field.value = new_value.strip()
         return repl, value, fields, left
@@ -1390,7 +1395,8 @@ class PlayerokBot:
         # товар снимаем с остатка и записываем до отправки: две сделки подряд не получат один и тот же товар
         try:
             with sett.edit("auto_deliveries") as deliveries:
-                entry = next((d for d in deliveries if d.get("piece") and binding_key(d) == key), None)
+                same = [d for d in deliveries if isinstance(d, dict) and d.get("piece") and binding_key(d) == key]
+                entry = next((d for d in same if any(str(g).strip() for g in d.get("goods") or [])), same[0] if same else None)
                 goods = (entry or {}).get("goods") or []
                 while goods and not str(goods[0]).strip(): # пустые строки остатка покупателю не шлём
                     goods.pop(0)
@@ -1547,13 +1553,19 @@ class PlayerokBot:
             try: event.deal.item = self.account.get_item(event.deal.item.id)
             except: pass
 
-        delivered = True
-        for auto_delivery in sett.get("auto_deliveries") or []:
-            if not item_matches_binding(event.deal.item, auto_delivery):
-                continue
+        auto_deliveries = [
+            d for d in sett.get("auto_deliveries") or []
+            if isinstance(d, dict) and item_matches_binding(event.deal.item, d)
+        ]
+        pieces = [d for d in auto_deliveries if d.get("piece", False)]
+        # в ТГ две поштучные на товар не дать, но в старых настройках бывают — выдаём одну, из той, где товар остался
+        piece = next((d for d in pieces if any(str(g).strip() for g in d.get("goods") or [])), pieces[0] if pieces else None)
 
+        delivered = True
+        for auto_delivery in auto_deliveries:
             if auto_delivery.get("piece", False):
-                delivered = self._deliver_piece(event, auto_delivery) and delivered
+                if auto_delivery is piece:
+                    delivered = self._deliver_piece(event, auto_delivery) and delivered
             else:
                 msg = auto_delivery.get("message", "")
                 if msg:
@@ -1563,6 +1575,13 @@ class PlayerokBot:
                             f"{Fore.YELLOW}Покупателю {Fore.LIGHTYELLOW_EX}{event.deal.user.username or '?'} "
                             f"{Fore.YELLOW}отправлено сообщение авто-выдачи {Fore.LIGHTYELLOW_EX}«{' '.join(msg)}»"
                         )
+
+        if len(pieces) > 1:
+            self._report_delivery_problem(
+                event.deal.id, event.deal.user.username or "?", None,
+                f"товар подходит под несколько поштучных авто-выдач ({len(pieces)} шт.), выдан один товар из одной "
+                f"из них. Оставьте у товара одну поштучную авто-выдачу"
+            )
         
         complete_config = sett.get("config")["playerok"]["auto_complete_deals"]
         if complete_config["enabled"] and not delivered:

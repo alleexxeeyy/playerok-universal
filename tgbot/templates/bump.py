@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from settings import Settings as sett
+from core.schedule import schedule, BUMP, BUMP_CHECK
 from utils import get_bump_next_time, is_bump_night_now
 
 from .. import callback_datas as calls
@@ -54,12 +55,12 @@ def bump_text():
             <b>🕒 Кулдаун:</b> {cooldown} сек.
             <blockquote><b>(?)</b> Минимальное время между поднятиями одного и того же товара. Защищает от слива баланса, если товар постоянно выпадает из топа. Проверка позиций происходит раз в {check_interval} сек., и товар поднимается только если он вне позиции 2 проверки подряд.</blockquote>
         """)
-        footer_iso = bump["last_check_time"]
+        footer_ts = schedule.last_run(BUMP_CHECK)
         footer_last_name = "Последняя проверка была"
         footer_next_name = "Следующая проверка будет"
         next_time_dt = (
-            datetime.fromisoformat(footer_iso) + timedelta(seconds=check_interval)
-            if footer_iso else now_dt
+            datetime.fromtimestamp(footer_ts) + timedelta(seconds=check_interval)
+            if footer_ts is not None else now_dt
         ) if bump["enabled"] else None
     else:
         about = (
@@ -79,12 +80,12 @@ def bump_text():
             params = textwrap.dedent(f"""
                 <b>⏰ Интервал:</b> {interval} сек.
             """).lstrip("\n")
-        footer_iso = bump["last_time"]
+        footer_ts = schedule.last_run(BUMP)
         footer_last_name = "Последний раз было"
         footer_next_name = "Следующий раз будет"
-        next_time_dt = get_bump_next_time(config, footer_iso, now_dt) if bump["enabled"] else None
+        next_time_dt = get_bump_next_time(config, footer_ts, now_dt) if bump["enabled"] else None
 
-    last_time = datetime.fromisoformat(footer_iso).strftime("%d.%m.%Y %H:%M:%S") if footer_iso else "никогда"
+    last_time = datetime.fromtimestamp(footer_ts).strftime("%d.%m.%Y %H:%M:%S") if footer_ts is not None else "никогда"
     if not next_time_dt:
         next_time = "никогда"
     elif next_time_dt <= now_dt:

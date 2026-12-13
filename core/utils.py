@@ -13,8 +13,9 @@ import curl_cffi
 import random
 import time
 import asyncio
-from threading import Thread
+from threading import Thread, Event
 from logging import getLogger
+from colorama import Fore
 
 
 logger = getLogger("universal.utils")
@@ -329,3 +330,29 @@ def run_forever_in_thread(func: callable, args: list = [], kwargs: dict = {}):
             loop.close()
 
     Thread(target=run, daemon=True).start()
+
+
+def run_loop(name: str, body: callable, interval: float, stop_event: Event | None = None, first_delay: float = 0) -> Thread:
+    stop_event = stop_event or Event()
+
+    def worker():
+        if first_delay and stop_event.wait(first_delay):
+            return
+        delay, last_error = 0, None
+        while not stop_event.is_set():
+            try:
+                body()
+                delay, last_error = 0, None
+            except Exception as e:
+                text = str(e) or e.__class__.__name__
+                if text != last_error:
+                    last_error = text
+                    logger.error(f"{Fore.LIGHTRED_EX}Ошибка в фоновой задаче «{name}»: {Fore.WHITE}{text}")
+                logger.debug(f"Фоновая задача «{name}» упала", exc_info=True)
+                delay = min(60, delay * 2 or 5)
+            if stop_event.wait(delay or interval):
+                return
+
+    thread = Thread(target=worker, name=name, daemon=True)
+    thread.start()
+    return thread

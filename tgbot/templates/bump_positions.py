@@ -4,6 +4,7 @@ from datetime import datetime
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from settings import Settings as sett
+from core.schedule import schedule, BUMP_CHECK
 from utils import get_current_bump_position
 
 from .. import callback_datas as calls
@@ -25,8 +26,8 @@ def bump_positions_text():
     position = get_current_bump_position(config)
     positions = get_item_positions()
 
-    last_check_iso = config["playerok"]["auto_bump_items"]["last_check_time"]
-    last_check = datetime.fromisoformat(last_check_iso).strftime("%d.%m.%Y %H:%M:%S") if last_check_iso else "никогда"
+    last_check_ts = schedule.last_run(BUMP_CHECK)
+    last_check = datetime.fromtimestamp(last_check_ts).strftime("%d.%m.%Y %H:%M:%S") if last_check_ts is not None else "никогда"
 
     if positions:
         out_of_range = len([p for p in positions if p["position"] > position])

@@ -4,7 +4,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from playerokapi.types import UserBankCard, SBPBankMember
 from settings import Settings as sett
-from utils import get_event_next_time
+from core.schedule import schedule, WITHDRAWAL
 
 from .. import callback_datas as calls
 
@@ -27,14 +27,14 @@ def withdrawal_text(card: UserBankCard = None, sbp_bank: SBPBankMember = None):
     else: 
         details = "Не указано"
     
-    last_time_iso = config["playerok"]["auto_withdrawal"]["last_time"]
-    last_time = datetime.fromisoformat(last_time_iso).strftime("%d.%m.%Y %H:%M:%S") if last_time_iso else "никогда"
+    last_run = schedule.last_run(WITHDRAWAL)
+    last_time = datetime.fromtimestamp(last_run).strftime("%d.%m.%Y %H:%M:%S") if last_run is not None else "никогда"
 
     if config["playerok"]["auto_withdrawal"]["enabled"]:
-        if not last_time_iso:
+        if last_run is None:
             next_time = "прямо сейчас"
         else:
-            next_time = get_event_next_time(last_time_iso, config["playerok"]["auto_withdrawal"]["interval"]).strftime("%d.%m.%Y %H:%M:%S")
+            next_time = datetime.fromtimestamp(last_run + interval).strftime("%d.%m.%Y %H:%M:%S")
     else:
         next_time = "никогда"
     

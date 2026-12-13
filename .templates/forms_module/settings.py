@@ -78,7 +78,7 @@ MESSAGES = SettingsFile(
                 "Введите своё хобби:"
             ]
         },
-        "entering_username_error": {
+        "entering_hobby_error": {
             "label": "❌ Ошибка ввода хобби",
             "enabled": True,
             "text": [
@@ -138,8 +138,12 @@ class Settings:
         return sett.get(name, DATA)
 
     @staticmethod
-    def set(name: str, new: list | dict) -> dict:
+    def set(name: str, new: list | dict) -> bool:
         return sett.set(name, new, DATA)
+
+    @staticmethod
+    def edit(name: str):
+        return sett.edit(name, DATA)
 
     @staticmethod
     def get_message_label(message_id: str) -> str:

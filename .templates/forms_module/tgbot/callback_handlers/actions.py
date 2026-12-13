@@ -19,9 +19,8 @@ router = Router()
 @router.callback_query(F.data == "forms_switch_log_states")
 async def callback_forms_switch_log_states(callback: CallbackQuery, state: FSMContext):
     await state.set_state(None)
-    config = sett.get("config")
-    config["playerok"]["bot"]["log_states"] = not config["playerok"]["bot"]["log_states"]
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["playerok"]["bot"]["log_states"] = not config["playerok"]["bot"]["log_states"]
     return await callback_menu_navigation(callback, calls.FORMS_MenuNavigation(to="settings"), state)
 
 @router.callback_query(F.data == "forms_enter_messages_page")
@@ -43,9 +42,8 @@ async def callback_forms_switch_message_enabled(callback: CallbackQuery, state: 
         if not message_id:
             raise Exception("❌ ID сообщения не был найден, повторите процесс с самого начала")
         
-        messages = sett.get("messages")
-        messages[message_id]["enabled"] = not messages[message_id]["enabled"]
-        sett.set("messages", messages)
+        with sett.edit("messages") as messages:
+            messages[message_id]["enabled"] = not messages[message_id]["enabled"]
         return await callback_message_page(callback, calls.FORMS_MessagePage(message_id=message_id), state)
     except Exception as e:
         if e is not TelegramAPIError:

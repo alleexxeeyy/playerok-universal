@@ -17,7 +17,13 @@ FORMS = DataFile(
     default={}
 )
 
-DATA = [NEW_FORMS, FORMS]
+SCHEDULE = DataFile(
+    name="schedule",
+    path=os.path.join(os.path.dirname(__file__), "module_data", "schedule.json"),
+    default={}
+)
+
+DATA = [NEW_FORMS, FORMS, SCHEDULE]
 
 
 class Data:
@@ -27,5 +33,9 @@ class Data:
         return data.get(name, DATA)
 
     @staticmethod
-    def set(name: str, new: list | dict) -> dict:
+    def set(name: str, new: list | dict) -> bool:
         return data.set(name, new, DATA)
+
+    @staticmethod
+    def edit(name: str):
+        return data.edit(name, DATA)

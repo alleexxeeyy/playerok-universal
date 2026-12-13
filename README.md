@@ -356,27 +356,39 @@ export default {
           return sett.get(name, DATA)
 
       @staticmethod
-      def set(name: str, new: list | dict) -> dict:
+      def set(name: str, new: list | dict) -> bool:
           return sett.set(name, new, DATA)
+
+      @staticmethod
+      def edit(name: str):
+          return sett.edit(name, DATA)
   ```
 
   Файл конфигурации задаётся с помощью датакласса `SettingsFile`, который в свою очередь, передаётся в массив `DATA`.
   
-  Далее, получить данные из конфига или сохранить данные в конфиг можно вот так:
+  Далее, получить данные из конфига или изменить их можно вот так:
   ```python
-  from . import settings as sett
+  from .settings import Settings as sett
 
   config = sett.get("config") #  получаем конфиг
   print(config["bool_param"]) # -> True
   print(config["str_param"]) #  -> qwerty
-  print(config["int_param"]) #  -> 123
-  config["bool_param"] = False
-  config["str_param"] = "uiop"
-  config["int_param"] = 456
-  sett.set("config", config) #  задаём конфигу новое значение
+
+  with sett.edit("config") as config: #  меняем конфиг, при выходе из блока он запишется в файл
+      config["bool_param"] = False
+      config["int_param"] += 1
   ```
 
-  Задавая конфигу новое значение, оно сразу записывается в его файл. Также и при получении, берутся актуальные данные из файла.
+  `get` отдаёт данные из памяти бота, без чтения файла, поэтому его можно звать хоть на каждое сообщение. Если файл поправили руками, бот подхватит изменения примерно за секунду. Каждый `get` возвращает свою копию: поменяли её, а в файл это не попало — так и задумано.
+
+  Менять данные лучше через `edit`: внутри блока файл занят только вашим кодом, поэтому два хендлера одновременно не затрут изменения друг друга (например, оба выдали покупателям по ключу из одного списка). `set` перезаписывает файл целиком тем, что вы передали, и возвращает `True` или `False`, если записать не удалось.
+
+  Что важно:
+  - **Внутри `edit` — только правка словаря.** Никаких `await`, запросов к Playerok и `time.sleep`: пока блок не закончился, все остальные, кто меняет этот файл, ждут. Сначала получите всё нужное, потом короткий `edit`.
+  - **Не держите копию конфига в глобальной переменной** и не сверяйте её с файлом в цикле. Такая копия устаревает, как только пользователь меняет настройку в Telegram, а её запись обратно в файл откатывает его изменения. Берите `sett.get("config")` прямо там, где нужно значение.
+  - Если в блоке `edit` возникла ошибка, изменения не запишутся.
+  - Внутри одного `edit` нельзя открыть ещё один — бот выдаст `RuntimeError`.
+  - Если файл повреждён (например, пропущена запятая после ручной правки), бот продолжает работать с последними целыми данными, файл не трогает и пишет об этом в Telegram.
 
   Описание аргументов датакласса `SettingsFile`:
   | Аргумент | Описание |
@@ -415,11 +427,53 @@ export default {
           return data.get(name, DATA)
 
       @staticmethod
-      def set(name: str, new: list | dict) -> dict:
+      def set(name: str, new: list | dict) -> bool:
           return data.set(name, new, DATA)
+
+      @staticmethod
+      def edit(name: str):
+          return data.edit(name, DATA)
   ```
 
-  Здесь всё аналогично файлу конфигурации, только служит для другой задачи.
+  Здесь всё аналогично файлу конфигурации, только служит для другой задачи. Те же правила: `get` для чтения, `edit` для изменений.
+
+
+  ### ⏰ Время событий и фоновые задачи
+  Если модулю нужно делать что-то раз в N секунд (чистить старые записи, проверять заказы), не пишите свой `while True` с `time.sleep` — возьмите `run_loop` из [`core/utils.py`](core/utils.py). Ошибка внутри задачи не убьёт поток: бот выведет её в консоль один раз и повторит с растущей паузой (5, 10, … 60 сек.). Остановка по `stop_event` срабатывает сразу, без ожидания конца паузы.
+
+  А чтобы задача не запускалась заново после каждого перезапуска бота, время прошлого запуска храните в `Schedule` из [`core/schedule.py`](core/schedule.py). Это обычный файл данных модуля, время в нём хранится в секундах (`time.time()`).
+  ```python
+  from threading import Event
+  from core.utils import run_loop
+  from core.schedule import Schedule
+
+  from ..data import Data as data, SCHEDULE #  SCHEDULE — DataFile с путём module_data/schedule.json
+
+  schedule = Schedule(SCHEDULE.path)
+  stop_event = Event()
+
+
+  def clean_old_orders():
+      if not schedule.is_due("my_module.clean", 60 * 60): #  прошёл ли час с прошлого раза
+          return
+      with data.edit("orders") as orders:
+          ...
+      schedule.mark_run("my_module.clean")
+
+
+  async def on_module_enabled(module):
+      global stop_event
+      stop_event = Event()
+      run_loop("my_module-clean", clean_old_orders, 60, stop_event) #  проверять раз в минуту
+
+
+  async def on_module_disabled(module):
+      stop_event.set()
+  ```
+
+  Ещё у `Schedule` есть `last_run(key)` и `next_run(key, interval)` — удобно, чтобы показать время в Telegram. Полный пример — в [шаблонном модуле](.templates/forms_module/plbot/handlers.py).
+
+  > 💡 Старый способ (`get`, поменять, `set`) продолжает работать. Просто с ним два одновременных изменения одного файла могут затереть друг друга.
 
 
   ### 🔌 Удобное управление состояниями модуля

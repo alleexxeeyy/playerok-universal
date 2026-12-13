@@ -49,7 +49,7 @@
             "Введите своё хобби:"
         ]
     },
-    "entering_username_error": {
+    "entering_hobby_error": {
         "enabled": true,
         "text": [
             "❌ Шаг 3. Ошибка ввода хобби",

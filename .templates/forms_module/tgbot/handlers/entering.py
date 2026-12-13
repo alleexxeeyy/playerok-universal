@@ -22,10 +22,8 @@ async def handler_entering_message_text(message: types.Message, state: FSMContex
             raise Exception("❌ Слишком короткий текст")
 
         data = await state.get_data()
-        messages = sett.get("messages")
-        message_split_lines = message.text.strip().split('\n')
-        messages[data["message_id"]]["text"] = message_split_lines
-        sett.set("messages", messages)
+        with sett.edit("messages") as messages:
+            messages[data["message_id"]]["text"] = message.text.strip().split('\n')
         await throw_float_message(state=state,
                                   message=message,
                                   text=templ.settings_mess_page_float_text(f"✅ <b>Текст сообщения</b> «{sett.get_message_label(data['message_id'])}» был успешно изменён на <blockquote>{message.text.strip()}</blockquote>"),

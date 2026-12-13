@@ -35,9 +35,8 @@ async def handler_waiting_for_bump_items_interval(message: types.Message, state:
 
         interval = int(message.text)
 
-        config = sett.get("config")
-        config["playerok"]["auto_bump_items"]["interval"] = interval
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_bump_items"]["interval"] = interval
 
         await throw_float_message(
             state=state,
@@ -68,9 +67,8 @@ async def handler_waiting_for_bump_items_position(message: types.Message, state:
 
         position = int(message.text)
 
-        config = sett.get("config")
-        config["playerok"]["auto_bump_items"]["position"] = position
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_bump_items"]["position"] = position
 
         await throw_float_message(
             state=state,
@@ -101,9 +99,8 @@ async def handler_waiting_for_bump_items_cooldown(message: types.Message, state:
 
         cooldown = int(message.text)
 
-        config = sett.get("config")
-        config["playerok"]["auto_bump_items"]["cooldown"] = cooldown
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_bump_items"]["cooldown"] = cooldown
 
         await throw_float_message(
             state=state,
@@ -134,9 +131,8 @@ async def handler_waiting_for_bump_items_night_interval(message: types.Message, 
 
         interval = int(message.text)
 
-        config = sett.get("config")
-        config["playerok"]["auto_bump_items"]["night"]["interval"] = interval
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_bump_items"]["night"]["interval"] = interval
 
         await throw_float_message(
             state=state,
@@ -167,9 +163,8 @@ async def handler_waiting_for_bump_items_night_position(message: types.Message, 
 
         position = int(message.text)
 
-        config = sett.get("config")
-        config["playerok"]["auto_bump_items"]["night"]["position"] = position
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_bump_items"]["night"]["position"] = position
 
         await throw_float_message(
             state=state,
@@ -195,11 +190,10 @@ async def handler_waiting_for_bump_items_night_time_from(message: types.Message,
         if not time_from:
             raise Exception("❌ Неверный формат времени. Укажите его в формате <code>ЧЧ:ММ</code>, например, <code>23:00</code>")
 
-        config = sett.get("config")
-        if time_from == config["playerok"]["auto_bump_items"]["night"]["time_to"]:
-            raise Exception("❌ Начало ночи не может совпадать с её концом")
-        config["playerok"]["auto_bump_items"]["night"]["time_from"] = time_from
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            if time_from == config["playerok"]["auto_bump_items"]["night"]["time_to"]:
+                raise Exception("❌ Начало ночи не может совпадать с её концом")
+            config["playerok"]["auto_bump_items"]["night"]["time_from"] = time_from
 
         await throw_float_message(
             state=state,
@@ -225,11 +219,10 @@ async def handler_waiting_for_bump_items_night_time_to(message: types.Message, s
         if not time_to:
             raise Exception("❌ Неверный формат времени. Укажите его в формате <code>ЧЧ:ММ</code>, например, <code>08:00</code>")
 
-        config = sett.get("config")
-        if time_to == config["playerok"]["auto_bump_items"]["night"]["time_from"]:
-            raise Exception("❌ Конец ночи не может совпадать с её началом")
-        config["playerok"]["auto_bump_items"]["night"]["time_to"] = time_to
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            if time_to == config["playerok"]["auto_bump_items"]["night"]["time_from"]:
+                raise Exception("❌ Конец ночи не может совпадать с её началом")
+            config["playerok"]["auto_bump_items"]["night"]["time_to"] = time_to
 
         await throw_float_message(
             state=state,
@@ -255,16 +248,15 @@ async def handler_waiting_for_new_included_bump_items(message: types.Message, st
 
         items, errors = await resolve_item_lines(await extract_lines(message))
 
-        auto_bump_items = sett.get("auto_bump_items")
-        items, dupes = split_new_items(items, auto_bump_items["included"])
-        text = item_refs_report(
-            items, errors + dupes,
-            "✅ Товар <b>{name}</b> успешно включён в поднятие",
-            "✅ Успешно включено <b>{count}</b> товаров в поднятие"
-        )
+        with sett.edit("auto_bump_items") as auto_bump_items:
+            items, dupes = split_new_items(items, auto_bump_items["included"])
+            text = item_refs_report(
+                items, errors + dupes,
+                "✅ Товар <b>{name}</b> успешно включён в поднятие",
+                "✅ Успешно включено <b>{count}</b> товаров в поднятие"
+            )
 
-        auto_bump_items["included"].extend({"items": [item]} for item in items)
-        sett.set("auto_bump_items", auto_bump_items)
+            auto_bump_items["included"].extend({"items": [item]} for item in items)
 
         await throw_float_message(
             state=state,
@@ -290,16 +282,15 @@ async def handler_waiting_for_new_excluded_bump_items(message: types.Message, st
 
         items, errors = await resolve_item_lines(await extract_lines(message))
 
-        auto_bump_items = sett.get("auto_bump_items")
-        items, dupes = split_new_items(items, auto_bump_items["excluded"])
-        text = item_refs_report(
-            items, errors + dupes,
-            "✅ Товар <b>{name}</b> успешно исключён из поднятия",
-            "✅ Успешно исключено <b>{count}</b> товаров из поднятия"
-        )
+        with sett.edit("auto_bump_items") as auto_bump_items:
+            items, dupes = split_new_items(items, auto_bump_items["excluded"])
+            text = item_refs_report(
+                items, errors + dupes,
+                "✅ Товар <b>{name}</b> успешно исключён из поднятия",
+                "✅ Успешно исключено <b>{count}</b> товаров из поднятия"
+            )
 
-        auto_bump_items["excluded"].extend({"items": [item]} for item in items)
-        sett.set("auto_bump_items", auto_bump_items)
+            auto_bump_items["excluded"].extend({"items": [item]} for item in items)
 
         await throw_float_message(
             state=state,

@@ -58,11 +58,10 @@ async def callback_delete_signed_user(callback: CallbackQuery, callback_data: ca
         if not access.is_signed(callback.from_user.id): # у удалённого юзера могло остаться старое меню
             return await answer_callback(callback.bot, callback)
         
-        config = sett.get("config")
-        if config["telegram"]["bot"]["signed_users"] == [id]:
-            raise Exception("❌ Это последний пользователь — без него у бота не останется владельца")
-        config["telegram"]["bot"]["signed_users"].remove(id)
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            if config["telegram"]["bot"]["signed_users"] == [id]:
+                raise Exception("❌ Это последний пользователь — без него у бота не останется владельца")
+            config["telegram"]["bot"]["signed_users"].remove(id)
         for chat_id in access.chats_added_by(id): # группы, где он открывал доступ, без него закрываются
             await drop_group(callback.bot, chat_id)
         await notify(callback, "🗑️ Пользователь удалён из доступа")
@@ -156,9 +155,8 @@ async def callback_delete_included_restore_item(callback: CallbackQuery, callbac
                 callback, calls.IncludedRestoreItemsPagination(page=last_page), state
             )
         
-        auto_restore_items = sett.get("auto_restore_items")
-        auto_restore_items["included"].pop(index)
-        sett.set("auto_restore_items", auto_restore_items)
+        with sett.edit("auto_restore_items") as auto_restore_items:
+            auto_restore_items["included"].pop(index)
         await notify(callback, "🗑️ Товар убран из включенных")
         
         return await callback_included_restore_items_pagination(
@@ -187,9 +185,8 @@ async def callback_delete_excluded_restore_item(callback: CallbackQuery, callbac
                 callback, calls.ExcludedRestoreItemsPagination(page=last_page), state
             )
         
-        auto_restore_items = sett.get("auto_restore_items")
-        auto_restore_items["excluded"].pop(index)
-        sett.set("auto_restore_items", auto_restore_items)
+        with sett.edit("auto_restore_items") as auto_restore_items:
+            auto_restore_items["excluded"].pop(index)
         await notify(callback, "🗑️ Товар убран из исключений")
         
         return await callback_excluded_restore_items_pagination(
@@ -218,9 +215,8 @@ async def callback_delete_included_complete_deal(callback: CallbackQuery, callba
                 callback, calls.IncludedCompleteDealsPagination(page=last_page), state
             )
         
-        auto_complete_deals = sett.get("auto_complete_deals")
-        auto_complete_deals["included"].pop(index)
-        sett.set("auto_complete_deals", auto_complete_deals)
+        with sett.edit("auto_complete_deals") as auto_complete_deals:
+            auto_complete_deals["included"].pop(index)
         await notify(callback, "🗑️ Товар убран из включенных")
         
         return await callback_included_complete_deals_pagination(
@@ -249,9 +245,8 @@ async def callback_delete_excluded_complete_deal(callback: CallbackQuery, callba
                 callback, calls.ExcludedCompleteDealsPagination(page=last_page), state
             )
 
-        auto_complete_deals = sett.get("auto_complete_deals")
-        auto_complete_deals["excluded"].pop(index)
-        sett.set("auto_complete_deals", auto_complete_deals)
+        with sett.edit("auto_complete_deals") as auto_complete_deals:
+            auto_complete_deals["excluded"].pop(index)
         await notify(callback, "🗑️ Товар убран из исключений")
 
         return await callback_excluded_complete_deals_pagination(
@@ -280,9 +275,8 @@ async def callback_delete_included_bump_item(callback: CallbackQuery, callback_d
                 callback, calls.IncludedBumpItemsPagination(page=last_page), state
             )
         
-        auto_bump_items = sett.get("auto_bump_items")
-        auto_bump_items["included"].pop(index)
-        sett.set("auto_bump_items", auto_bump_items)
+        with sett.edit("auto_bump_items") as auto_bump_items:
+            auto_bump_items["included"].pop(index)
         await notify(callback, "🗑️ Товар убран из включенных")
         
         return await callback_included_bump_items_pagination(
@@ -311,9 +305,8 @@ async def callback_delete_excluded_bump_item(callback: CallbackQuery, callback_d
                 callback, calls.ExcludedBumpItemsPagination(page=last_page), state
             )
         
-        auto_bump_items = sett.get("auto_bump_items")
-        auto_bump_items["excluded"].pop(index)
-        sett.set("auto_bump_items", auto_bump_items)
+        with sett.edit("auto_bump_items") as auto_bump_items:
+            auto_bump_items["excluded"].pop(index)
         await notify(callback, "🗑️ Товар убран из исключений")
         
         return await callback_excluded_bump_items_pagination(
@@ -425,10 +418,9 @@ async def callback_select_bank_card(callback: CallbackQuery, callback_data: call
     await state.set_state(None)
     card_id = callback_data.id
 
-    config = sett.get("config")
-    config["playerok"]["auto_withdrawal"]["credentials_type"] = "card"
-    config["playerok"]["auto_withdrawal"]["card_id"] = card_id
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["playerok"]["auto_withdrawal"]["credentials_type"] = "card"
+        config["playerok"]["auto_withdrawal"]["card_id"] = card_id
     
     return await callback_menu_navigation(
         callback, calls.MenuNavigation(to="withdrawal"), state
@@ -499,9 +491,8 @@ async def callback_delete_fast_reply(callback: CallbackQuery, callback_data: cal
                 callback, calls.FastRepliesPagination(page=last_page), state
             )
         
-        fast_replies = sett.get("fast_replies")
-        fast_replies.pop(index)
-        sett.set("fast_replies", fast_replies)
+        with sett.edit("fast_replies") as fast_replies:
+            fast_replies.pop(index)
         await notify(callback, "🗑️ Быстрый ответ удалён")
         
         return await callback_fast_replies_pagination(
@@ -755,9 +746,8 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
 async def callback_clean_pl_proxy(callback: CallbackQuery, state: FSMContext):
     await state.set_state(None)
     
-    config = sett.get("config")
-    config["playerok"]["api"]["proxy"] = ""
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["playerok"]["api"]["proxy"] = ""
     
     await throw_float_message(
         state=state,
@@ -772,9 +762,8 @@ async def callback_clean_pl_proxy(callback: CallbackQuery, state: FSMContext):
 async def callback_clean_tg_proxy(callback: CallbackQuery, state: FSMContext):
     await state.set_state(None)
     
-    config = sett.get("config")
-    config["telegram"]["api"]["proxy"] = ""
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["telegram"]["api"]["proxy"] = ""
     
     await throw_float_message(
         state=state,
@@ -789,9 +778,8 @@ async def callback_clean_tg_proxy(callback: CallbackQuery, state: FSMContext):
 async def callback_clean_tg_custom_api_url(callback: CallbackQuery, state: FSMContext):
     await state.set_state(None)
 
-    config = sett.get("config")
-    config["telegram"]["api"]["custom_api_url"] = ""
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["telegram"]["api"]["custom_api_url"] = ""
 
     await throw_float_message(
         state=state,
@@ -806,9 +794,8 @@ async def callback_clean_tg_custom_api_url(callback: CallbackQuery, state: FSMCo
 async def callback_clean_notifications_chat_id(callback: CallbackQuery, state: FSMContext):
     await state.set_state(None)
     
-    config = sett.get("config")
-    config["playerok"]["notifications"]["chat_id"] = ""
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["playerok"]["notifications"]["chat_id"] = ""
     
     return await callback_menu_navigation(
         callback, calls.MenuNavigation(to="notifications"), state
@@ -823,7 +810,6 @@ async def callback_add_new_custom_command(callback: CallbackQuery, state: FSMCon
         data = await state.get_data()
         last_page = data.get("last_page", 0)
         
-        custom_commands = sett.get("custom_commands")
         command = data.get("new_custom_command")
         answer = data.get("new_custom_command_answer")
         
@@ -832,8 +818,8 @@ async def callback_add_new_custom_command(callback: CallbackQuery, state: FSMCon
                 callback, calls.CustomCommandsPagination(page=last_page), state
             )
 
-        custom_commands[command] = answer.splitlines()
-        sett.set("custom_commands", custom_commands)
+        with sett.edit("custom_commands") as custom_commands:
+            custom_commands[command] = answer.splitlines()
         await notify(callback, f"✅ Команда {command} добавлена")
         
         await throw_float_message(
@@ -897,9 +883,8 @@ async def callback_delete_custom_command(callback: CallbackQuery, state: FSMCont
                 callback, calls.CustomCommandsPagination(page=last_page), state
             )
         
-        custom_commands = sett.get("custom_commands")
-        del custom_commands[command]
-        sett.set("custom_commands", custom_commands)
+        with sett.edit("custom_commands") as custom_commands:
+            del custom_commands[command]
         await notify(callback, f"🗑️ Команда {command} удалена")
         
         await throw_float_message(
@@ -940,14 +925,13 @@ async def callback_add_new_auto_delivery(callback: CallbackQuery, state: FSMCont
                 callback, calls.AutoDeliveriesPagination(page=last_page), state
             )
         
-        auto_deliveries = sett.get("auto_deliveries")
-        auto_deliveries.append({
-            "piece": piece,
-            "items": items, 
-            "message": message.splitlines() if message and not piece else "",
-            "goods": goods if goods and piece else [],
-        })
-        sett.set("auto_deliveries", auto_deliveries)
+        with sett.edit("auto_deliveries") as auto_deliveries:
+            auto_deliveries.append({
+                "piece": piece,
+                "items": items, 
+                "message": message.splitlines() if message and not piece else "",
+                "goods": goods if goods and piece else [],
+            })
         await notify(callback, "✅ Авто-выдача добавлена")
         
         await throw_float_message(
@@ -1013,9 +997,8 @@ async def callback_delete_auto_delivery(callback: CallbackQuery, state: FSMConte
                 callback, calls.AutoDeliveriesPagination(page=last_page), state
             )
         
-        auto_deliveries = sett.get("auto_deliveries")
-        del auto_deliveries[index]
-        sett.set("auto_deliveries", auto_deliveries)
+        with sett.edit("auto_deliveries") as auto_deliveries:
+            del auto_deliveries[index]
         await notify(callback, "🗑️ Авто-выдача удалена")
         
         await throw_float_message(
@@ -1048,9 +1031,8 @@ async def callback_delete_deliv_good(callback: CallbackQuery, callback_data: cal
                 callback, calls.AutoDeliveriesPagination(page=last_page), state
             )
         
-        auto_deliveries = sett.get("auto_deliveries")
-        auto_deliveries[deliv_index]["goods"].pop(index)
-        sett.set("auto_deliveries", auto_deliveries)
+        with sett.edit("auto_deliveries") as auto_deliveries:
+            auto_deliveries[deliv_index]["goods"].pop(index)
         await notify(callback, "🗑️ Товар удалён из выдачи")
         
         return await callback_deliv_goods_pagination(
@@ -1081,14 +1063,13 @@ async def callback_add_new_data_replacement(callback: CallbackQuery, state: FSMC
                 callback, calls.DataReplacementsPagination(page=last_page), state
             )
 
-        data_replacement = sett.get("data_replacement")
-        data_replacement.append({
-            "enabled": True,
-            "items": items,
-            "separator": ":",
-            "data": values
-        })
-        sett.set("data_replacement", data_replacement)
+        with sett.edit("data_replacement") as data_replacement:
+            data_replacement.append({
+                "enabled": True,
+                "items": items,
+                "separator": ":",
+                "data": values
+            })
         await notify(callback, "✅ Замена данных добавлена")
 
         await throw_float_message(
@@ -1154,9 +1135,8 @@ async def callback_delete_data_replacement(callback: CallbackQuery, state: FSMCo
                 callback, calls.DataReplacementsPagination(page=last_page), state
             )
 
-        data_replacement = sett.get("data_replacement")
-        del data_replacement[index]
-        sett.set("data_replacement", data_replacement)
+        with sett.edit("data_replacement") as data_replacement:
+            del data_replacement[index]
         await notify(callback, "🗑️ Замена данных удалена")
 
         await state.update_data(data_replacement_index=None)
@@ -1191,9 +1171,8 @@ async def callback_delete_data_replacement_value(callback: CallbackQuery, callba
                 callback, calls.DataReplacementsPagination(page=last_page), state
             )
 
-        data_replacement = sett.get("data_replacement")
-        data_replacement[repl_index]["data"].pop(index)
-        sett.set("data_replacement", data_replacement)
+        with sett.edit("data_replacement") as data_replacement:
+            data_replacement[repl_index]["data"].pop(index)
         await notify(callback, "🗑️ Строка данных удалена")
 
         return await callback_data_replacement_values_pagination(

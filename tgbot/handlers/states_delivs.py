@@ -137,10 +137,9 @@ async def handler_waiting_for_auto_delivery_items(message: types.Message, state:
             "✅ <b>Товары</b> авто-выдачи изменены (выбрано: <b>{count}</b>)"
         )
 
-        auto_deliveries = sett.get("auto_deliveries")
-        auto_deliveries[index]["items"] = items
-        auto_deliveries[index].pop("keyphrases", None)
-        sett.set("auto_deliveries", auto_deliveries)
+        with sett.edit("auto_deliveries") as auto_deliveries:
+            auto_deliveries[index]["items"] = items
+            auto_deliveries[index].pop("keyphrases", None)
         
         await throw_float_message(
             state=state,
@@ -167,9 +166,8 @@ async def handler_waiting_for_auto_delivery_message(message: types.Message, stat
         if len(message.text) <= 0:
             raise Exception("❌ Слишком короткий текст")
         
-        auto_deliveries = sett.get("auto_deliveries")
-        auto_deliveries[index]["message"] = message.text.splitlines()
-        sett.set("auto_deliveries", auto_deliveries)
+        with sett.edit("auto_deliveries") as auto_deliveries:
+            auto_deliveries[index]["message"] = message.text.splitlines()
         
         await throw_float_message(
             state=state,
@@ -196,9 +194,8 @@ async def handler_waiting_for_auto_delivery_goods_add(message: types.Message, st
 
         goods = await extract_lines(message)
 
-        auto_deliveries = sett.get("auto_deliveries")
-        auto_deliveries[index]["goods"].extend(goods)
-        sett.set("auto_deliveries", auto_deliveries)
+        with sett.edit("auto_deliveries") as auto_deliveries:
+            auto_deliveries[index]["goods"].extend(goods)
         
         await throw_float_message(
             state=state,

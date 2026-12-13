@@ -24,10 +24,9 @@ async def handler_waiting_for_message_text(message: types.Message, state: FSMCon
         if len(message.text) <= 0:
             raise Exception("❌ Слишком короткий текст")
 
-        messages = sett.get("messages")
-        message_split_lines = message.text.split('\n')
-        messages[message_id]["text"] = message_split_lines
-        sett.set("messages", messages)
+        with sett.edit("messages") as messages:
+            message_split_lines = message.text.split('\n')
+            messages[message_id]["text"] = message_split_lines
         
         await throw_float_message(
             state=state,

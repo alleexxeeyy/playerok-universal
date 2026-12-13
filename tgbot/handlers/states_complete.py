@@ -27,16 +27,15 @@ async def handler_waiting_for_new_included_complete_deal_items(message: types.Me
 
         items, errors = await resolve_item_lines(await extract_lines(message))
 
-        auto_complete_deals = sett.get("auto_complete_deals")
-        items, dupes = split_new_items(items, auto_complete_deals["included"])
-        text = item_refs_report(
-            items, errors + dupes,
-            "✅ Товар <b>{name}</b> успешно включён в авто-подтверждение",
-            "✅ Успешно включено <b>{count}</b> товаров в авто-подтверждение"
-        )
+        with sett.edit("auto_complete_deals") as auto_complete_deals:
+            items, dupes = split_new_items(items, auto_complete_deals["included"])
+            text = item_refs_report(
+                items, errors + dupes,
+                "✅ Товар <b>{name}</b> успешно включён в авто-подтверждение",
+                "✅ Успешно включено <b>{count}</b> товаров в авто-подтверждение"
+            )
 
-        auto_complete_deals["included"].extend({"items": [item]} for item in items)
-        sett.set("auto_complete_deals", auto_complete_deals)
+            auto_complete_deals["included"].extend({"items": [item]} for item in items)
 
         await throw_float_message(
             state=state,
@@ -62,16 +61,15 @@ async def handler_waiting_for_new_excluded_complete_deal_items(message: types.Me
 
         items, errors = await resolve_item_lines(await extract_lines(message))
 
-        auto_complete_deals = sett.get("auto_complete_deals")
-        items, dupes = split_new_items(items, auto_complete_deals["excluded"])
-        text = item_refs_report(
-            items, errors + dupes,
-            "✅ Товар <b>{name}</b> успешно исключён из авто-подтверждения",
-            "✅ Успешно исключено <b>{count}</b> товаров из авто-подтверждения"
-        )
+        with sett.edit("auto_complete_deals") as auto_complete_deals:
+            items, dupes = split_new_items(items, auto_complete_deals["excluded"])
+            text = item_refs_report(
+                items, errors + dupes,
+                "✅ Товар <b>{name}</b> успешно исключён из авто-подтверждения",
+                "✅ Успешно исключено <b>{count}</b> товаров из авто-подтверждения"
+            )
 
-        auto_complete_deals["excluded"].extend({"items": [item]} for item in items)
-        sett.set("auto_complete_deals", auto_complete_deals)
+            auto_complete_deals["excluded"].extend({"items": [item]} for item in items)
 
         await throw_float_message(
             state=state,

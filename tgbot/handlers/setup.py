@@ -158,9 +158,8 @@ async def _is_command(message: types.Message, state: FSMContext) -> bool:
 
 
 def _set_api(key: str, value: str):
-    config = sett.get("config")
-    config["playerok"]["api"][key] = value
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["playerok"]["api"][key] = value
 
 
 @router.callback_query(F.data == "setup_open")

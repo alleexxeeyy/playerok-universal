@@ -86,9 +86,8 @@ async def handler_waiting_for_custom_command_answer(message: types.Message, stat
 
         data = await state.get_data()
         
-        custom_commands = sett.get("custom_commands")
-        custom_commands[data["custom_command"]] = message.text.strip().split('\n')
-        sett.set("custom_commands", custom_commands)
+        with sett.edit("custom_commands") as custom_commands:
+            custom_commands[data["custom_command"]] = message.text.strip().split('\n')
         
         await throw_float_message(
             state=state,

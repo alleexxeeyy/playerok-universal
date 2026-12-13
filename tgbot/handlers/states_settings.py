@@ -59,9 +59,8 @@ async def handler_waiting_for_cookies(message: types.Message, state: FSMContext)
         if not check_cookies(str_cookies):
             raise Exception("❌ Неверные Cookie-данные. Убедитесь, что они указаны в формате Header String")
 
-        config = sett.get("config")
-        config["playerok"]["api"]["cookies"] = str_cookies
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["api"]["cookies"] = str_cookies
 
         await throw_float_message(
             state=state,
@@ -108,9 +107,8 @@ async def handler_waiting_for_session_cookies(message: types.Message, state: FSM
         )
 
     await state.set_state(None)
-    config = sett.get("config")
-    config["playerok"]["api"]["cookies"] = str_cookies
-    sett.set("config", config)
+    with sett.edit("config") as config:
+        config["playerok"]["api"]["cookies"] = str_cookies
 
     # сессия уже мёртвая, запущенный бот новые куки сам не подхватит — перезапускаем
     mess = await throw_float_message(
@@ -133,9 +131,8 @@ async def handler_waiting_for_user_agent(message: types.Message, state: FSMConte
         if not is_user_agent_valid(user_agent):
             raise Exception("❌ Неверный формат User Agent. Пример: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36")
 
-        config = sett.get("config")
-        config["playerok"]["api"]["user_agent"] = user_agent
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["api"]["user_agent"] = user_agent
 
         await throw_float_message(
             state=state,
@@ -166,9 +163,8 @@ async def handler_waiting_for_pl_proxy(message: types.Message, state: FSMContext
         if not is_proxy_working(proxy):
             raise Exception("❌ Указанный вами прокси не работает. Нет подключения к playerok.com")
 
-        config = sett.get("config")
-        config["playerok"]["api"]["proxy"] = proxy
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["api"]["proxy"] = proxy
         
         await throw_float_message(
             state=state,
@@ -199,9 +195,8 @@ async def handler_waiting_for_tg_proxy(message: types.Message, state: FSMContext
         if not is_proxy_working(proxy, "https://api.telegram.org/"):
             raise Exception("❌ Указанный вами прокси не работает. Нет подключения к api.telegram.org")
 
-        config = sett.get("config")
-        config["telegram"]["api"]["proxy"] = proxy
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["telegram"]["api"]["proxy"] = proxy
         
         await throw_float_message(
             state=state,
@@ -230,9 +225,8 @@ async def handler_waiting_for_tg_custom_api_url(message: types.Message, state: F
         if not is_custom_api_url_working(cust_api_url):
             raise Exception("❌ По указанному URL Telegram API не отвечает. Убедитесь, что прокси развёрнут и работает")
 
-        config = sett.get("config")
-        config["telegram"]["api"]["custom_api_url"] = cust_api_url
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["telegram"]["api"]["custom_api_url"] = cust_api_url
 
         await throw_float_message(
             state=state,
@@ -261,9 +255,8 @@ async def handler_waiting_for_requests_timeout(message: types.Message, state: FS
         if int(timeout) < 0:
             raise Exception("❌ Слишком низкое значение")
 
-        config = sett.get("config")
-        config["playerok"]["api"]["requests_timeout"] = int(timeout)
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["api"]["requests_timeout"] = int(timeout)
 
         await throw_float_message(
             state=state,
@@ -295,9 +288,8 @@ async def handler_waiting_for_notifications_chat_id(message: types.Message, stat
         else: 
             chat_id = "@" + str(chat_input).replace("@", "")
         
-        config = sett.get("config")
-        config["playerok"]["notifications"]["chat_id"] = chat_id
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["notifications"]["chat_id"] = chat_id
 
         await throw_float_message(
             state=state,
@@ -328,9 +320,8 @@ async def handler_waiting_for_auto_withdrawal_interval(message: types.Message, s
         
         interval_int = int(interval)
 
-        config = sett.get("config")
-        config["playerok"]["auto_withdrawal"]["interval"] = interval_int
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_withdrawal"]["interval"] = interval_int
 
         await throw_float_message(
             state=state,
@@ -365,11 +356,10 @@ async def handler_waiting_for_sbp_bank_phone_number(message: types.Message, stat
         if phone_number.startswith("8"):
             phone_number = phone_number.replace("8", "+7", 1)
 
-        config = sett.get("config")
-        config["playerok"]["auto_withdrawal"]["credentials_type"] = "sbp"
-        config["playerok"]["auto_withdrawal"]["sbp_bank_id"] = sbp_bank_id
-        config["playerok"]["auto_withdrawal"]["sbp_phone_number"] = phone_number.strip()
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_withdrawal"]["credentials_type"] = "sbp"
+            config["playerok"]["auto_withdrawal"]["sbp_bank_id"] = sbp_bank_id
+            config["playerok"]["auto_withdrawal"]["sbp_phone_number"] = phone_number.strip()
 
         await throw_float_message(
             state=state,
@@ -396,10 +386,9 @@ async def handler_waiting_for_usdt_address(message: types.Message, state: FSMCon
         if len(address) <= 10:
             raise Exception("❌ Слишком короткое значение")
 
-        config = sett.get("config")
-        config["playerok"]["auto_withdrawal"]["credentials_type"] = "usdt"
-        config["playerok"]["auto_withdrawal"]["usdt_address"] = address
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["auto_withdrawal"]["credentials_type"] = "usdt"
+            config["playerok"]["auto_withdrawal"]["usdt_address"] = address
 
         await throw_float_message(
             state=state,
@@ -426,9 +415,8 @@ async def handler_waiting_for_watermark_value(message: types.Message, state: FSM
         if len(watermark) <= 0 or len(watermark) >= 150:
             raise Exception("❌ Слишком короткое или длинное значение")
 
-        config = sett.get("config")
-        config["playerok"]["watermark"]["value"] = watermark
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["playerok"]["watermark"]["value"] = watermark
         
         await throw_float_message(
             state=state,
@@ -459,9 +447,8 @@ async def handler_waiting_for_logs_max_file_size(message: types.Message, state: 
         
         max_size_int = int(max_size)
 
-        config = sett.get("config")
-        config["logs"]["max_file_size"] = max_size_int
-        sett.set("config", config)
+        with sett.edit("config") as config:
+            config["logs"]["max_file_size"] = max_size_int
         
         await throw_float_message(
             state=state,
@@ -487,9 +474,8 @@ async def handler_waiting_for_new_fast_reply_text(message: types.Message, state:
         data = await state.get_data()
         last_page = data.get("last_page", 0)
 
-        fast_replies = sett.get("fast_replies")
-        fast_replies.append(text)
-        sett.set("fast_replies", fast_replies)
+        with sett.edit("fast_replies") as fast_replies:
+            fast_replies.append(text)
         
         await throw_float_message(
             state=state,
@@ -516,9 +502,8 @@ async def handler_waiting_for_fast_reply_text(message: types.Message, state: FSM
         index = data.get("fast_reply_index")
         last_page = data.get("last_page", 0)
 
-        fast_replies = sett.get("fast_replies")
-        fast_replies[index] = text
-        sett.set("fast_replies", fast_replies)
+        with sett.edit("fast_replies") as fast_replies:
+            fast_replies[index] = text
         
         await throw_float_message(
             state=state,

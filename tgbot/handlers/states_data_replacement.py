@@ -104,10 +104,9 @@ async def handler_waiting_for_data_replacement_items(message: types.Message, sta
             "✅ <b>Товары</b> замены данных изменены (выбрано: <b>{count}</b>)"
         )
 
-        data_replacement = sett.get("data_replacement")
-        data_replacement[index]["items"] = items
-        data_replacement[index].pop("keyphrases", None)
-        sett.set("data_replacement", data_replacement)
+        with sett.edit("data_replacement") as data_replacement:
+            data_replacement[index]["items"] = items
+            data_replacement[index].pop("keyphrases", None)
 
         await throw_float_message(
             state=state,
@@ -135,9 +134,8 @@ async def handler_waiting_for_data_replacement_separator(message: types.Message,
         if not separator:
             raise Exception("❌ Разделитель не может быть пустым")
 
-        data_replacement = sett.get("data_replacement")
-        data_replacement[index]["separator"] = separator
-        sett.set("data_replacement", data_replacement)
+        with sett.edit("data_replacement") as data_replacement:
+            data_replacement[index]["separator"] = separator
 
         await throw_float_message(
             state=state,
@@ -164,9 +162,8 @@ async def handler_waiting_for_data_replacement_values_add(message: types.Message
 
         values = await extract_lines(message)
 
-        data_replacement = sett.get("data_replacement")
-        data_replacement[index].setdefault("data", []).extend(values)
-        sett.set("data_replacement", data_replacement)
+        with sett.edit("data_replacement") as data_replacement:
+            data_replacement[index].setdefault("data", []).extend(values)
 
         await throw_float_message(
             state=state,

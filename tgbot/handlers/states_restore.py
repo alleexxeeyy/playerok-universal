@@ -30,16 +30,15 @@ async def handler_waiting_for_new_included_restore_items(message: types.Message,
 
         items, errors = await resolve_item_lines(await extract_lines(message))
 
-        auto_restore_items = sett.get("auto_restore_items")
-        items, dupes = split_new_items(items, auto_restore_items["included"])
-        text = item_refs_report(
-            items, errors + dupes,
-            "✅ Товар <b>{name}</b> успешно включён в восстановление",
-            "✅ Успешно включено <b>{count}</b> товаров в восстановление"
-        )
+        with sett.edit("auto_restore_items") as auto_restore_items:
+            items, dupes = split_new_items(items, auto_restore_items["included"])
+            text = item_refs_report(
+                items, errors + dupes,
+                "✅ Товар <b>{name}</b> успешно включён в восстановление",
+                "✅ Успешно включено <b>{count}</b> товаров в восстановление"
+            )
 
-        auto_restore_items["included"].extend({"items": [item]} for item in items)
-        sett.set("auto_restore_items", auto_restore_items)
+            auto_restore_items["included"].extend({"items": [item]} for item in items)
 
         await throw_float_message(
             state=state,
@@ -68,16 +67,15 @@ async def handler_waiting_for_new_excluded_restore_items(message: types.Message,
 
         items, errors = await resolve_item_lines(await extract_lines(message))
 
-        auto_restore_items = sett.get("auto_restore_items")
-        items, dupes = split_new_items(items, auto_restore_items["excluded"])
-        text = item_refs_report(
-            items, errors + dupes,
-            "✅ Товар <b>{name}</b> успешно добавлен в исключения для восстановления",
-            "✅ Успешно добавлено <b>{count}</b> товаров в исключения для восстановления"
-        )
+        with sett.edit("auto_restore_items") as auto_restore_items:
+            items, dupes = split_new_items(items, auto_restore_items["excluded"])
+            text = item_refs_report(
+                items, errors + dupes,
+                "✅ Товар <b>{name}</b> успешно добавлен в исключения для восстановления",
+                "✅ Успешно добавлено <b>{count}</b> товаров в исключения для восстановления"
+            )
 
-        auto_restore_items["excluded"].extend({"items": [item]} for item in items)
-        sett.set("auto_restore_items", auto_restore_items)
+            auto_restore_items["excluded"].extend({"items": [item]} for item in items)
 
         await throw_float_message(
             state=state,

@@ -146,6 +146,6 @@ async def handler_setup_step_after_launch(message: types.Message, state: FSMCont
         state=state,
         message=message,
         text="✅ Бот уже запущен — настройка больше не нужна\n\n" + templ.menu_text(),
-        reply_markup=templ.menu_kb(),
+        reply_markup=templ.menu_kb(message.chat.id),
         send=True
     )

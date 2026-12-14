@@ -3,10 +3,12 @@ from aiogram.types import CallbackQuery
 from aiogram.fsm.context import FSMContext
 
 from settings import Settings as sett
+from data import Data as data, SYSTEM_DATA
+from core.storage import StorageWriteError
 
 from .. import templates as templ
 from .. import callback_datas as calls
-from ..helpful import throw_float_message
+from ..helpful import throw_float_message, answer_callback
 
 
 router = Router()
@@ -48,6 +50,29 @@ async def _load_withdrawal_info(state: FSMContext):
     return card, sbp_bank
 
 
+@router.callback_query(calls.MenuSection.filter())
+async def callback_menu_section(callback: CallbackQuery, callback_data: calls.MenuSection):
+    if callback_data.name not in templ.MENU_SECTIONS or not hasattr(callback.message, "edit_reply_markup"):
+        return await answer_callback(callback.bot, callback)
+
+    chat_id = callback.message.chat.id
+    try:
+        with data.edit("menu_sections", SYSTEM_DATA) as sections:
+            collapsed = set(sections.get(str(chat_id)) or []) ^ {callback_data.name}
+            if collapsed:
+                sections[str(chat_id)] = sorted(collapsed)
+            else:
+                sections.pop(str(chat_id), None)
+    except StorageWriteError:
+        return await callback.answer("❌ Не удалось сохранить вид меню, попробуйте ещё раз", show_alert=True)
+
+    try:
+        await callback.message.edit_reply_markup(reply_markup=templ.menu_kb(chat_id))
+    except Exception:
+        pass # двойное нажатие или старое меню — вид уже сохранён, покажется при следующем открытии
+    await answer_callback(callback.bot, callback)
+
+
 @router.callback_query(calls.MenuNavigation.filter())
 async def callback_menu_navigation(callback: CallbackQuery, callback_data: calls.MenuNavigation, state: FSMContext):
     await state.set_state(None)
@@ -55,7 +80,7 @@ async def callback_menu_navigation(callback: CallbackQuery, callback_data: calls
 
     if to == "default":
         await throw_float_message(
-            state, callback.message, templ.menu_text(), templ.menu_kb(), callback
+            state, callback.message, templ.menu_text(), templ.menu_kb(callback.message.chat.id), callback
         )
     elif to == "profile":
         await throw_float_message(

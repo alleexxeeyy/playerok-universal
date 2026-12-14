@@ -94,7 +94,7 @@ async def open_home(message: types.Message, state: FSMContext, welcome: bool = F
         text = templ.menu_text()
         if welcome:
             text = templ.owner_welcome_text() + "\n\n" + text
-        return await throw_float_message(state=state, message=message, text=text, reply_markup=templ.menu_kb(), send=True)
+        return await throw_float_message(state=state, message=message, text=text, reply_markup=templ.menu_kb(message.chat.id), send=True)
 
     problem = startup.get_problem() or {}
     if problem.get("code") == "no_cookies": # свежая установка — ведём по шагам

@@ -173,7 +173,7 @@ def is_menu_entry(data: str | None) -> bool:
         classes = [
             cls for name, cls in vars(calls).items()
             if isinstance(cls, type) and issubclass(cls, CallbackData) and cls is not CallbackData
-            and (name.endswith(("Pagination", "Page", "Navigation")) or name in ("RememberChatId", "RememberDealId", "PageEnter", "PageBack"))
+            and (name.endswith(("Pagination", "Page", "Navigation")) or name in ("RememberChatId", "RememberDealId", "PageEnter", "PageBack", "MenuSection"))
         ]
         _menu_entry = tuple(f"{cls.__prefix__}:" for cls in classes)
     return bool(data) and (data in PUBLIC_CALLBACKS or data.startswith(_menu_entry))

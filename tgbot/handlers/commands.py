@@ -32,7 +32,7 @@ async def handler_start(message: types.Message, state: FSMContext, command: Comm
         state=state,
         message=message,
         text=templ.menu_text(),
-        reply_markup=templ.menu_kb()
+        reply_markup=templ.menu_kb(message.chat.id)
     )
 
     from updater import latest_release

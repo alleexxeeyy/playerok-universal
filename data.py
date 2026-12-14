@@ -67,7 +67,12 @@ DELIVERY_PENDING = DataFile(
     path="bot_data/delivery_pending.json",
     default={}
 )
-SYSTEM_DATA = [BOOT_MARKER, OWNER_LINK, ACCESS_REQUESTS, DISABLED_MODULES, DELIVERY_PENDING]
+MENU_SECTIONS = DataFile(
+    name="menu_sections",
+    path="bot_data/menu_sections.json",
+    default={}
+)
+SYSTEM_DATA = [BOOT_MARKER, OWNER_LINK, ACCESS_REQUESTS, DISABLED_MODULES, DELIVERY_PENDING, MENU_SECTIONS]
 
 
 def get_json(path: str, default: dict | list) -> dict:

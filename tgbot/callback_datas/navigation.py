@@ -4,6 +4,9 @@ from aiogram.filters.callback_data import CallbackData
 class MenuNavigation(CallbackData, prefix="mennav"):
     to: str
 
+class MenuSection(CallbackData, prefix="mensec"):
+    name: str
+
 class PlaceholdersNavigation(CallbackData, prefix="plhnav"):
     to: str
     by: str

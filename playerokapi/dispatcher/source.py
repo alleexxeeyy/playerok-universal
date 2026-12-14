@@ -596,7 +596,7 @@ class EventSource:
             raise
         except Exception as e:
             # без подписок соединение бесполезно — пусть переподключится
-            logger.warning(f"Не удалось подписаться на события Playerok, переподключаюсь: {e}")
+            logger.debug(f"Не удалось подписаться на события Playerok, переподключаюсь: {e}")
             frames.put_nowait(e)
         finally:
             if lost_at and not caught_up:

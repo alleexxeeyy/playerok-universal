@@ -167,6 +167,10 @@ class UserType(StrEnum):
     """Бот."""
     CHECKER = "CHECKER"
     """Проверяющий."""
+    POSTMODERATOR = "POSTMODERATOR"
+    """Постмодератор."""
+    SECURITY = "SECURITY"
+    """Служба безопасности."""
 
 
 class ChatType(StrEnum):

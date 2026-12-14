@@ -43,6 +43,10 @@ def msg_account(data: AccountProfile) -> MsgAccount:
         role = "Бот"
     elif data.role == UserTypes.CHECKER:
         role = "Проверяющий"
+    elif data.role == UserTypes.POSTMODERATOR:
+        role = "Постмодератор"
+    elif data.role == UserTypes.SECURITY:
+        role = "Служба безопасности"
 
     cr_at = "-"
     iso_dt = data.created_at
@@ -92,6 +96,10 @@ def msg_user(data: UserProfile) -> MsgUser:
         role = "Бот"
     elif data.role == UserTypes.CHECKER:
         role = "Проверяющий"
+    elif data.role == UserTypes.POSTMODERATOR:
+        role = "Постмодератор"
+    elif data.role == UserTypes.SECURITY:
+        role = "Служба безопасности"
 
     cr_at = "-"
     iso_dt = data.created_at

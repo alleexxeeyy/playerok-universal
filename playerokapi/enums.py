@@ -194,6 +194,10 @@ class UserTypes(Enum):
     """Бот."""
     CHECKER = 3
     """Проверяющий."""
+    POSTMODERATOR = 4
+    """Постмодератор."""
+    SECURITY = 5
+    """Служба безопасности."""
 
 
 class ChatTypes(Enum):

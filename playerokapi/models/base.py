@@ -42,7 +42,7 @@ def _or_none(value: Any, handler: ValidatorFunctionWrapHandler, info: Validation
             shown = f"{type(value).__name__} ({_describe(e)})"
         if key not in _reported and len(_reported) < _MAX_REPORTED:
             _reported.add(key)
-            logger.warning(f"Не удалось разобрать поле {info.field_name}: {shown}, будет None")
+            logger.debug(f"Не удалось разобрать поле {info.field_name}: {shown}, будет None")
         return None
 
 

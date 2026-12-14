@@ -210,7 +210,7 @@ class BaseClient:
         try:
             user = (await self._execute("user", {"username": data.get("username"), "hasSupportAccess": False})).get("user")
         except PlayerokError as e:
-            logger.warning(f"Не удалось получить полный профиль аккаунта, часть полей me будет пустой: {e}")
+            logger.debug(f"Не удалось получить полный профиль аккаунта, часть полей me будет пустой: {e}")
             user = None
         if isinstance(user, dict) and user.get("__typename") == "User":
             data = _merge(data, user)

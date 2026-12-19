@@ -24,6 +24,10 @@ def handlers():
     for module in list(get_modules()):
         if not getattr(module, "enabled", False):
             continue
+        for router in getattr(module, "playerok_routers", ()):
+            handler = getattr(router, "fulfillment", None)
+            if handler:
+                registered[module._dir_name] = handler
         for handler in (module.playerok_event_handlers or {}).get(EventTypes.NEW_DEAL, []):
             if getattr(handler, "matches_item", None):
                 registered[module._dir_name] = handler

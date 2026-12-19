@@ -367,7 +367,7 @@ class PlayerokBot:
         return None
 
     async def send_message_async(self, chat_id: str, text: str | None = None, images: list[str | bytes] | None = None,
-                                 mark_chat_as_read: bool = None, exclude_watermark: bool = False):
+                                 mark_chat_as_read: bool = None, exclude_watermark: bool = False, sensitive: bool = False):
         """
         Асинхронная отправка сообщения в чат Playerok с настройками бота (водяной знак, «прочитать чат»).
         Для хендлеров PlayerokAPI 2.0 и async-кода: не блокирует поток событий, сообщение не задваивается повторами.
@@ -378,6 +378,8 @@ class PlayerokBot:
         if not any((text, images)):
             return None
         if self.client is None:
+            if sensitive:
+                return None
             return await asyncio.to_thread(self.send_message, chat_id, text, images or [], mark_chat_as_read, exclude_watermark)
 
         config = sett.get("config")["playerok"]
@@ -391,6 +393,9 @@ class PlayerokBot:
             self._remember_sent(chat_id, mess)
             return mess
         except Exception as e:
+            if sensitive:
+                logger.error("Ошибка отправки приватного сообщения в чат %s (%s)", chat_id, type(e).__name__)
+                return None
             preview = (text or "").replace("\n", " ").strip() + (f", Изображения ({len(images)})" if images else "")
             logger.error(
                 f"{Fore.LIGHTRED_EX}Ошибка при отправке сообщения «{preview}» "

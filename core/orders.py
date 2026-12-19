@@ -2,6 +2,7 @@ import sqlite3
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
+from threading import Lock
 
 
 class OrderConflict(Exception):
@@ -9,6 +10,13 @@ class OrderConflict(Exception):
 
 
 class OrderJournal:
+    _opening = Lock()
+
+    @classmethod
+    def open(cls, directory, *, first=False):
+        with cls._opening:
+            return cls(directory, create=first and not Path(directory).exists())
+
     def __init__(self, directory="bot_data/orders", *, create=False):
         root = Path(directory).resolve()
         self.path = root / "orders.sqlite3"
@@ -86,15 +94,26 @@ class OrderJournal:
         with self._db() as db:
             return db.execute("SELECT plugin, legacy_state FROM deals WHERE seller=? AND deal=?", (seller, deal)).fetchone()
 
+    @staticmethod
+    def _assign(db, seller, plugin, deal, started):
+        row = db.execute("SELECT started FROM imports WHERE seller=? AND plugin=?", (seller, plugin)).fetchone()
+        if not row or (started is not None and row[0] != started):
+            raise OrderConflict("История заказов ещё не проверена")
+        db.execute("INSERT INTO deals VALUES (?, ?, ?, NULL) ON CONFLICT DO NOTHING", (seller, deal, plugin))
+        owner, legacy = db.execute("SELECT plugin, legacy_state FROM deals WHERE seller=? AND deal=?", (seller, deal)).fetchone()
+        return owner, legacy
+
+    def assign(self, seller: str, plugin: str, deal: str, *, started: int) -> bool:
+        self._check(seller, plugin, deal)
+        with self._db(True) as db:
+            owner, _ = self._assign(db, seller, plugin, deal, started)
+            return owner == plugin
+
     def claim(self, seller: str, plugin: str, deal: str, part: str, reference: str, *,
               resume_legacy=False, started=None) -> bool:
         self._check(seller, plugin, deal, part, reference)
         with self._db(True) as db:
-            row = db.execute("SELECT started FROM imports WHERE seller=? AND plugin=?", (seller, plugin)).fetchone()
-            if not row or (started is not None and row[0] != started):
-                raise OrderConflict("История заказов ещё не проверена")
-            db.execute("INSERT INTO deals VALUES (?, ?, ?, NULL) ON CONFLICT DO NOTHING", (seller, deal, plugin))
-            owner, legacy = db.execute("SELECT plugin, legacy_state FROM deals WHERE seller=? AND deal=?", (seller, deal)).fetchone()
+            owner, legacy = self._assign(db, seller, plugin, deal, started)
             if owner != plugin:
                 raise OrderConflict(f"Заказ уже закреплён за {owner}")
             if legacy is not None and not resume_legacy:

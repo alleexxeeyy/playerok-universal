@@ -76,16 +76,28 @@ class OrderJournal:
             db.execute("INSERT INTO imports VALUES (?, ?, ?, ?)", (seller, plugin, started, digest))
             return started
 
-    def claim(self, seller: str, plugin: str, deal: str, part: str, reference: str) -> bool:
+    def registration(self, seller: str, plugin: str):
+        self._check(seller, plugin)
+        with self._db() as db:
+            return db.execute("SELECT started, digest FROM imports WHERE seller=? AND plugin=?", (seller, plugin)).fetchone()
+
+    def deal(self, seller: str, deal: str):
+        self._check(seller, deal)
+        with self._db() as db:
+            return db.execute("SELECT plugin, legacy_state FROM deals WHERE seller=? AND deal=?", (seller, deal)).fetchone()
+
+    def claim(self, seller: str, plugin: str, deal: str, part: str, reference: str, *,
+              resume_legacy=False, started=None) -> bool:
         self._check(seller, plugin, deal, part, reference)
         with self._db(True) as db:
-            if not db.execute("SELECT 1 FROM imports WHERE seller=? AND plugin=?", (seller, plugin)).fetchone():
+            row = db.execute("SELECT started FROM imports WHERE seller=? AND plugin=?", (seller, plugin)).fetchone()
+            if not row or (started is not None and row[0] != started):
                 raise OrderConflict("История заказов ещё не проверена")
             db.execute("INSERT INTO deals VALUES (?, ?, ?, NULL) ON CONFLICT DO NOTHING", (seller, deal, plugin))
             owner, legacy = db.execute("SELECT plugin, legacy_state FROM deals WHERE seller=? AND deal=?", (seller, deal)).fetchone()
             if owner != plugin:
                 raise OrderConflict(f"Заказ уже закреплён за {owner}")
-            if legacy is not None:
+            if legacy is not None and not resume_legacy:
                 return False
             return db.execute("INSERT INTO operations VALUES (?, ?, ?, ?, NULL, ?) ON CONFLICT DO NOTHING",
                               (seller, deal, part, reference, time.time_ns())).rowcount == 1
@@ -106,3 +118,13 @@ class OrderJournal:
                                  (provider_id, seller, deal, part, reference, provider_id, seller, deal, plugin))
             if changed.rowcount != 1:
                 raise OrderConflict("Подтверждение не соответствует операции")
+
+    def release_unsent(self, seller: str, plugin: str, deal: str, part: str, reference: str):
+        self._check(seller, plugin, deal, part, reference)
+        with self._db(True) as db:
+            changed = db.execute("""DELETE FROM operations
+                                    WHERE seller=? AND deal=? AND part=? AND reference=? AND provider_id IS NULL
+                                    AND EXISTS (SELECT 1 FROM deals WHERE seller=? AND deal=? AND plugin=?)""",
+                                 (seller, deal, part, reference, seller, deal, plugin))
+            if changed.rowcount != 1:
+                raise OrderConflict("Не удалось снять резерв неотправленного заказа")

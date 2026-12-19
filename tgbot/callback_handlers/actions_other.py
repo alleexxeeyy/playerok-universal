@@ -39,8 +39,10 @@ router = Router()
 
 
 @router.callback_query(F.data == "destroy")
-async def callback_destroy(callback: CallbackQuery):
+async def callback_destroy(callback: CallbackQuery, state: FSMContext):
     await callback.message.delete()
+    if (await state.get_data()).get("accent_message_id") == callback.message.message_id:
+        await state.update_data(accent_message_id=None) # закрыли актуальное меню — остальные не должны стать «устаревшими»
 
 @router.callback_query(F.data == "null_answer")
 async def callback_null_answer(callback: CallbackQuery):

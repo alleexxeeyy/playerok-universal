@@ -64,7 +64,6 @@ async def callback_enter_new_fast_reply_text(callback: CallbackQuery, state: FSM
 @router.callback_query(F.data == "enter_chat_answer_message")
 async def callback_enter_chat_answer_message(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.ActionsStates.waiting_for_chat_answer_message)
-    await state.update_data(callback=callback)
 
     data = await state.get_data()
     chat = data.get("chat")
@@ -895,7 +894,6 @@ async def callback_enter_items_filter_game_name(callback: CallbackQuery, state: 
 @router.callback_query(F.data == "enter_transactions_filter_min_value")
 async def callback_enter_transactions_filter_min_value(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.ActionsStates.waiting_for_trans_min_value)
-    await state.update_data(callback=callback)
 
     await throw_float_message(
         state=state,
@@ -908,7 +906,6 @@ async def callback_enter_transactions_filter_min_value(callback: CallbackQuery, 
 @router.callback_query(F.data == "enter_transactions_filter_max_value")
 async def callback_enter_transactions_filter_max_value(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.ActionsStates.waiting_for_trans_max_value)
-    await state.update_data(callback=callback)
     
     await throw_float_message(
         state=state,
@@ -921,7 +918,6 @@ async def callback_enter_transactions_filter_max_value(callback: CallbackQuery, 
 @router.callback_query(F.data == "enter_transactions_filter_from_date")
 async def callback_enter_transactions_filter_from_date(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.ActionsStates.waiting_for_trans_from_date)
-    await state.update_data(callback=callback)
     
     await throw_float_message(
         state=state,
@@ -936,7 +932,6 @@ async def callback_enter_transactions_filter_from_date(callback: CallbackQuery, 
 @router.callback_query(F.data == "enter_transactions_filter_to_date")
 async def callback_enter_transactions_filter_to_date(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.ActionsStates.waiting_for_trans_to_date)
-    await state.update_data(callback=callback)
     
     await throw_float_message(
         state=state,
@@ -962,7 +957,6 @@ async def callback_enter_reviews_filter_game_name(callback: CallbackQuery, state
 @router.callback_query(F.data == "enter_reviews_filter_min_item_price")
 async def callback_enter_reviews_filter_min_value(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.ActionsStates.waiting_for_reviews_min_item_price)
-    await state.update_data(callback=callback)
 
     await throw_float_message(
         state=state,
@@ -975,7 +969,6 @@ async def callback_enter_reviews_filter_min_value(callback: CallbackQuery, state
 @router.callback_query(F.data == "enter_reviews_filter_max_item_price")
 async def callback_enter_reviews_filter_max_value(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.ActionsStates.waiting_for_reviews_max_item_price)
-    await state.update_data(callback=callback)
     
     await throw_float_message(
         state=state,

@@ -160,23 +160,36 @@ def can_pass(event, raw_state: str | None = None) -> bool:
     return has_access(event) or is_public(event, raw_state)
 
 
+# кнопки, которые сами несут, что открыть (раздел, страница, id из уведомления), — не зависят от стейта и работают с любого меню.
+# Список явный: кнопка, берущая из стейта индекс или объект (товары авто-выдачи, шаблоны по сделке), сюда не попадает
+MENU_ENTRIES = (
+    "MenuNavigation", "MenuSection", "PlaceholdersNavigation", "StatsNavigation", "SettingsNavigation",
+    "BotSettingsNavigation", "ItemsSettingsNavigation",
+    "RememberChatId", "RememberDealId", "AccessRequest", "BootErrorFile", "BootModuleDisable", "ModuleCheckAction", "PageEnter",
+    "FastSendFastReply", "SendFastReply", "FastChangeDealStatus",
+    "ModulesPagination", "SignedUsersPagination", "SignedChatsPagination",
+    "IncludedRestoreItemsPagination", "ExcludedRestoreItemsPagination", "IncludedCompleteDealsPagination",
+    "ExcludedCompleteDealsPagination", "IncludedBumpItemsPagination", "ExcludedBumpItemsPagination",
+    "BumpItemsPositionsPagination", "CustomCommandsPagination", "BlacklistPagination", "AutoDeliveriesPagination",
+    "MessagesPagination", "DataReplacementsPagination", "FastRepliesPagination", "FastSelFastReplyPagination",
+    "SelFastReplyPagination", "ChatsPagination", "DealsPagination", "ItemsPagination", "TransactionsPagination",
+    "ReviewsPagination", "ReleasesPagination",
+    "ModulePage", "MessagePage", "CustomCommandPage", "BlacklistUserPage", "AutoDeliveryPage", "DataReplacementPage",
+    "ChatPage", "DealPage", "ItemPage", "TransactionPage", "ReviewPage", "ReleasePage",
+)
+MENU_ENTRY_CALLBACKS = PUBLIC_CALLBACKS + (
+    "install_update", "restart_bot", "module_check_restart", "setup_open", "session_cookies", "session_cookies_cancel"
+)
+
 _menu_entry = None
 
 
 def is_menu_entry(data: str | None) -> bool:
-    # кнопки, которые сами несут, что открыть (раздел, страница, id из уведомления), — не зависят от стейта и работают с любого меню
     global _menu_entry
     if _menu_entry is None:
-        from aiogram.filters.callback_data import CallbackData
         from tgbot import callback_datas as calls
-
-        classes = [
-            cls for name, cls in vars(calls).items()
-            if isinstance(cls, type) and issubclass(cls, CallbackData) and cls is not CallbackData
-            and (name.endswith(("Pagination", "Page", "Navigation")) or name in ("RememberChatId", "RememberDealId", "PageEnter", "PageBack", "MenuSection"))
-        ]
-        _menu_entry = tuple(f"{cls.__prefix__}:" for cls in classes)
-    return bool(data) and (data in PUBLIC_CALLBACKS or data.startswith(_menu_entry))
+        _menu_entry = tuple(f"{getattr(calls, name).__prefix__}:" for name in MENU_ENTRIES)
+    return bool(data) and (data in MENU_ENTRY_CALLBACKS or data.startswith(_menu_entry))
 
 
 def private_module_commands() -> set[str]:

@@ -117,7 +117,7 @@ MAX_TXT_FILE_SIZE = 5 * 1024 * 1024
 
 
 async def notify(callback: CallbackQuery, text: str, alert: bool = False) -> None:
-    if not callback:
+    if not callback or not callback.id:
         return
     try:
         await callback.bot.answer_callback_query(
@@ -127,7 +127,23 @@ async def notify(callback: CallbackQuery, text: str, alert: bool = False) -> Non
         pass
 
 
+class MessageCallback:
+    # перерисовать меню после ввода текстом: вместо живого CallbackQuery из стейта — сообщение пользователя,
+    # throw_float_message по нему сам найдёт актуальное меню и уберёт введённое сообщение
+    def __init__(self, message: Message):
+        self.id = None
+        self.data = None
+        self.message = message
+        self.bot = message.bot
+        self.from_user = message.from_user
+
+    async def answer(self, *args, **kwargs):
+        return None
+
+
 async def answer_callback(bot, callback: CallbackQuery) -> None:
+    if not callback or not callback.id: # MessageCallback — отвечать некому
+        return
     try:
         await bot.answer_callback_query(callback.id, cache_time=0)
     except Exception:
@@ -406,6 +422,7 @@ async def throw_float_message(
                 pass
 
         if mess in ("not_modified", "callback_expired"):
+            await state.update_data(accent_message_id=accent_id) # стейт хендлер уже записал — актуальное меню это
             return None
 
     if not mess:

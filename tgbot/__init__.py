@@ -1,7 +1,11 @@
 from aiogram import Router
-from aiogram.filters import Command
+from aiogram.filters import Command, StateFilter
+from aiogram.fsm.state import State
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
+
+from logging import getLogger
 
 from core import access
 
@@ -13,44 +17,103 @@ from .helpful import notify, do_auth
 from . import templates as templ
 
 
+logger = getLogger("universal.telegram")
+
+
 class StaleMenu(BaseException): # не Exception: хендлеры ловят Exception и показали бы его как ошибку
     pass
 
 
-class MenuState(FSMContext):
-    # в группе стейт общий: сделка, товар, чат в нём — от последнего открытого меню, а не от того, где нажали кнопку
-    def __init__(self, state: FSMContext, fresh: bool):
+class GuardedState(FSMContext):
+    # в группе стейт общий на чат, да и в личке меню бывает два (уведомление и главное): сделка, товар, чат в стейте —
+    # от последнего открытого меню, а не от того, где нажали кнопку
+    def __init__(self, state: FSMContext, user_id: int | None = None, fresh: bool = True, strict: bool = True):
         super().__init__(storage=state.storage, key=state.key)
+        self.user_id = user_id
         self.fresh = fresh
+        self.strict = strict # ядро на устаревшем меню не пишет в стейт; плагинам — только запрет на чтение, как раньше
+
+    def _check(self, write: bool = False):
+        if not self.fresh and (self.strict or not write):
+            raise StaleMenu
 
     async def get_data(self):
-        if not self.fresh:
-            raise StaleMenu
+        self._check()
         return await super().get_data()
 
     async def get_value(self, key, default=None):
-        if not self.fresh:
-            raise StaleMenu
+        self._check()
         return await super().get_value(key, default)
 
+    async def set_state(self, state=None):
+        self._check(write=True)
+        if state is not None and self.user_id is not None:
+            await super().update_data(input_by=self.user_id) # ввод в группе принимаем только от того, кто его начал; до стейта — без окна
+        elif state is None:
+            data = await super().get_data()
+            if "input_by" in data:
+                data.pop("input_by")
+                await super().set_data(data)
+        await super().set_state(state)
 
-async def stale_menu_guard(handler, callback: CallbackQuery, data: dict):
+    async def set_data(self, data):
+        self._check(write=True)
+        data = dict(data)
+        if self.user_id is not None and await super().get_state() is not None:
+            data.setdefault("input_by", self.user_id)
+        await super().set_data(data)
+
+    async def update_data(self, data=None, **kwargs):
+        if (set(data or {}) | set(kwargs)) - {"accent_message_id"}: # отредактированное сообщение и так стало актуальным меню
+            self._check(write=True)
+        return await super().update_data(data, **kwargs)
+
+
+def _is_core_handler(data: dict) -> bool:
+    module = getattr(getattr(data.get("handler"), "callback", None), "__module__", "") or ""
+    return module == "tgbot.callback_handlers" or module.startswith("tgbot.callback_handlers.")
+
+
+def _is_input_handler(data: dict) -> bool:
+    return any(isinstance(f.callback, (State, StateFilter)) for f in getattr(data.get("handler"), "filters", None) or [])
+
+
+async def callback_state_guard(handler, callback: CallbackQuery, data: dict):
     state = data.get("state")
-    if state is None or access.is_private(callback) or access.is_menu_entry(callback.data):
+    if state is None:
         return await handler(callback, data)
-    accent_id = (await state.get_data()).get("accent_message_id")
-    data["state"] = MenuState(state, accent_id is None or callback.message.message_id == accent_id)
+    core = _is_core_handler(data)
+    fresh = True
+    if not access.is_menu_entry(callback.data) and (core or not access.is_private(callback)):
+        accent_id = (await state.get_data()).get("accent_message_id")
+        fresh = accent_id is None or getattr(callback.message, "message_id", None) == accent_id
+    data["state"] = GuardedState(state, callback.from_user.id, fresh, strict=core)
     try:
         return await handler(callback, data)
     except StaleMenu:
-        await notify(callback, "🔄 Это меню устарело: другой участник уже открыл другое. Откройте раздел заново", alert=True)
+        await notify(callback, "🔄 Это меню устарело: уже открыто другое. Откройте раздел заново", alert=True)
 
 
-callback_handlers_router.callback_query.middleware(stale_menu_guard)
+async def message_input_guard(handler, message: Message, data: dict):
+    state = data.get("state")
+    if state is None:
+        return await handler(message, data)
+    user_id = message.from_user.id if message.from_user else None
+    # только хендлеры ввода (со стейтом): команды и хендлеры плагинов без стейта работают для всех как раньше
+    if not access.is_private(message) and _is_input_handler(data) and await state.get_state() is not None:
+        input_by = (await state.get_data()).get("input_by")
+        if input_by is not None and input_by != user_id:
+            logger.debug(f"Ввод в чате {message.chat.id} начал {input_by} — сообщение {user_id} не принимаю")
+            raise SkipHandler # «ок» коллеге не уйдёт покупателю и не удалится
+    data["state"] = GuardedState(state, user_id)
+    return await handler(message, data)
+
 
 router = Router()
 router.callback_query.filter(access.can_pass) # один рубеж на ядро и плагины: callback_data подделывается, а у удалённого юзера остаются старые меню
 router.message.filter(access.can_pass)
+router.callback_query.middleware(callback_state_guard) # inner-мидлвари родителя работают и для вложенных роутеров плагинов
+router.message.middleware(message_input_guard)
 router.include_routers(setup_router, callback_handlers_router, handlers_router) # настройка первой — в режиме настройки перехватывает остальное
 
 

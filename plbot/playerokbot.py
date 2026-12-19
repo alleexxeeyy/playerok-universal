@@ -47,6 +47,7 @@ from core.handlers import (
     call_playerok_event
 )
 from core.blacklist import is_blacklisted, get_blacklist_entry
+from core.text import esc, safe_error, render_template
 from settings import DATA, Settings as sett
 from logging import getLogger
 from data import Data as data, SYSTEM_DATA, SCHEDULE
@@ -205,23 +206,7 @@ class PlayerokBot:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при проверке на блокировку: {Fore.WHITE}{e}")
 
     def _format_msg_text(self, text: str, **kwargs):
-
-        class SafeDict(dict):
-            def __missing__(self, key):
-                if "." in key:
-                    parts = key.split(".")
-                    obj = self.get(parts[0])
-                    if obj is None:
-                        return "{" + key + "}"
-                    try:
-                        for part in parts[1:]:
-                            obj = getattr(obj, part) if hasattr(obj, part) else obj[part]
-                        return obj
-                    except (AttributeError, KeyError, TypeError):
-                        return "{" + key + "}"
-                return "{" + key + "}"
-            
-        return text.format_map(SafeDict(**kwargs))
+        return render_template(text, **kwargs)
 
     def msg(self, message_name: str, messages_config_name: str = "messages", 
             messages_data: dict = DATA, **kwargs) -> str | None:
@@ -452,10 +437,17 @@ class PlayerokBot:
         return bool(notifications["enabled"] and notifications["events"].get(event))
 
     def log_to_tg(self, text, kb=None):
-        asyncio.run_coroutine_threadsafe(
-            get_telegram_bot().log_event(text=text, kb=kb), 
-            get_telegram_bot_loop()
-        )
+        def done(future):
+            if not future.cancelled() and future.exception():
+                logger.error(f"{Fore.LIGHTRED_EX}Не удалось отправить уведомление в Telegram: {Fore.WHITE}{safe_error(future.exception())}")
+
+        try:
+            asyncio.run_coroutine_threadsafe(
+                get_telegram_bot().log_event(text=text, kb=kb), 
+                get_telegram_bot_loop()
+            ).add_done_callback(done)
+        except Exception as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Не удалось отправить уведомление в Telegram: {Fore.WHITE}{safe_error(e)}")
 
 
     def _bump_matcher(self):
@@ -507,8 +499,8 @@ class PlayerokBot:
                     if self._notify_enabled("item_bumped"):
                         self.log_to_tg(
                             log_text(
-                                f'⬆️ Товар <a href="https://playerok.com/products/{item.slug}">«{item.name}»</a> поднят'
-                                f'{f" ({reason})" if reason else ""}. Позиция: {item.sequence} → 1'
+                                f'⬆️ Товар <a href="https://playerok.com/products/{item.slug}">«{esc(item.name)}»</a> поднят'
+                                f'{f" ({esc(reason)})" if reason else ""}. Позиция: {item.sequence} → 1'
                             ),
                             log_item_kb(item.id)
                         )
@@ -521,8 +513,8 @@ class PlayerokBot:
             if self._notify_enabled("item_bumped"):
                 self.log_to_tg(
                     log_text(
-                        f'❌ Ошибка при поднятии товара <a href="https://playerok.com/products/{item.slug}">«{item.name}»</a>',
-                        f"<blockquote>{e}</blockquote>"
+                        f'❌ Ошибка при поднятии товара <a href="https://playerok.com/products/{item.slug}">«{esc(item.name)}»</a>',
+                        f"<blockquote>{esc(safe_error(e))}</blockquote>"
                     ),
                     log_item_kb(item.id)
                 )
@@ -960,7 +952,7 @@ class PlayerokBot:
                 if self._notify_enabled("item_restored"):
                     self.log_to_tg(
                         log_text(
-                            f'{"🆕" if recreate else "♻️"} Товар <a href="https://playerok.com/products/{new_item.slug}">«{item.name}»</a> {action_frmtd} (статус: {status_frmtd})',
+                            f'{"🆕" if recreate else "♻️"} Товар <a href="https://playerok.com/products/{new_item.slug}">«{esc(item.name)}»</a> {action_frmtd} (статус: {status_frmtd})',
                             "\n".join(filter(None, [
                                 f"🔄 Данные товара заменены\n💽 Осталось данных: {replaced[1]}" if replaced else "",
                                 "⚠️ Старый товар не удалился — удалите его вручную" if not old_removed else ""
@@ -974,8 +966,8 @@ class PlayerokBot:
             if self._notify_enabled("item_restored"):
                 self.log_to_tg(
                     log_text(
-                        f'❌ Ошибка при восстановлении товара <a href="https://playerok.com/products/{item.slug}">«{item.name}»</a>',
-                        f"<blockquote>{e}</blockquote>"
+                        f'❌ Ошибка при восстановлении товара <a href="https://playerok.com/products/{item.slug}">«{esc(item.name)}»</a>',
+                        f"<blockquote>{esc(safe_error(e))}</blockquote>"
                     ),
                     log_item_kb(item.id)
                 )
@@ -1050,7 +1042,7 @@ class PlayerokBot:
                 self.log_to_tg(
                     log_text(
                         f'❌ Ошибка при создании транзакции на вывод {balance}₽',
-                        f"<blockquote>{e}</blockquote>"
+                        f"<blockquote>{esc(safe_error(e))}</blockquote>"
                     ),
                     destroy_kb()
                 )
@@ -1263,12 +1255,12 @@ class PlayerokBot:
                 notifications["events"]["new_system_message"] 
                 and is_support_chat
             ): 
-                text = event.message.text or ""
+                text = esc(event.message.text or "")
                 
                 if event.message.images:
                     imgs = []
                     for i, file in enumerate(event.message.images, start=1):
-                        imgs.append(f'<a href="{file.url}">*Изображение {i}*</a>')
+                        imgs.append(f'<a href="{esc(file.url)}">*Изображение {i}*</a>')
                     text = ", ".join(imgs) + ((" " + text) if text else "")
 
                 text = text or f"<i>Без сообщения</i>"
@@ -1276,7 +1268,7 @@ class PlayerokBot:
                 self.log_to_tg(
                     log_text(
                         f'{"🚫 " if blacklisted else ""}💬 Новое сообщение в <a href="https://playerok.com/chats/{event.chat.id}">чате</a>{" (покупатель в ЧС)" if blacklisted else ""}', 
-                        f"<b>{event.message.user.username}:</b> <blockquote>{text.strip()}</blockquote>"
+                        f"<b>{esc(event.message.user.username)}:</b> <blockquote>{text.strip()}</blockquote>"
                     ),
                     log_new_mess_kb(event.chat.id)
                 )
@@ -1317,12 +1309,12 @@ class PlayerokBot:
         self.log_new_review(event.deal)
         
         if self._notify_enabled("new_review"):
-            text_frmtd = f"<blockquote>{event.deal.review.text}</blockquote>" if event.deal.review.text else "<i>Без текста</i>"
+            text_frmtd = f"<blockquote>{esc(event.deal.review.text)}</blockquote>" if event.deal.review.text else "<i>Без текста</i>"
             self.log_to_tg(
                 log_text(
                     f'🌟 Новый отзыв в <a href="https://playerok.com/deal/{event.deal.id}">сделке</a>', 
-                    (f"<b>👤 Оставил:</b> {event.deal.review.creator.username}"
-                    f"\n<b>✨ Оценка:</b> {'⭐' * event.deal.review.rating}"
+                    (f"<b>👤 Оставил:</b> {esc(event.deal.review.creator.username)}"
+                    f"\n<b>✨ Оценка:</b> {'⭐' * (event.deal.review.rating or 0)}"
                     f"\n<b>🏷️ Текст:</b> {text_frmtd}")
                 ),
                 log_new_mess_kb(event.chat.id)
@@ -1357,8 +1349,8 @@ class PlayerokBot:
             self.log_to_tg(
                 log_text(
                     f'🤬 Новая проблема в <a href="https://playerok.com/deal/{event.deal.id}">сделке</a>', 
-                    (f"<b>👤 Покупатель:</b> {event.deal.user.username}"
-                    f"\n<b>🛍️ Товар:</b> {event.deal.item.name}")
+                    (f"<b>👤 Покупатель:</b> {esc(event.deal.user.username)}"
+                    f"\n<b>🛍️ Товар:</b> {esc(event.deal.item.name)}")
                 ),
                 log_new_problem_kb(event.chat.id, event.deal.id)
             )
@@ -1523,8 +1515,8 @@ class PlayerokBot:
             self.log_to_tg(
                 log_text(
                     f'📋 Новая <a href="https://playerok.com/deal/{event.deal.id}">сделка</a>', 
-                    (f"<b>👤 Покупатель:</b> {event.deal.user.username}"
-                    f"\n<b>🛍️ Товар:</b> {(event.deal.item.name or '-')}"
+                    (f"<b>👤 Покупатель:</b> {esc(event.deal.user.username)}"
+                    f"\n<b>🛍️ Товар:</b> {esc(event.deal.item.name or '-')}"
                     f"\n<b>💰 Сумма:</b> {event.deal.item.price or '?'}₽")
                 ),
                 log_new_deal_kb(event.chat.id, event.deal.id)

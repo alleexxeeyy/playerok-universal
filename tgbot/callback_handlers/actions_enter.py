@@ -5,6 +5,8 @@ from aiogram.fsm.context import FSMContext
 from settings import Settings as sett
 from utils import escape_html, binding_links
 
+from core.text import esc, display_proxy
+
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states as states
@@ -35,7 +37,7 @@ async def callback_enter_fast_reply_text(callback: CallbackQuery, callback_data:
         message=callback.message,
         text=templ.fast_replies_float_text(
             f"💬 Введите новый <b>текст сообщения</b> быстрого ответа:"
-            f"\n\n・ <b>Текущий:</b> <blockquote>{text}</blockquote>"
+            f"\n\n・ <b>Текущий:</b> <blockquote>{esc(text)}</blockquote>"
         ),
         reply_markup=templ.back_kb(calls.FastRepliesPagination(page=last_page).pack()),
         callback=callback
@@ -149,7 +151,7 @@ async def callback_enter_pl_proxy(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.SettingsStates.waiting_for_pl_proxy)
     
     config = sett.get("config")
-    proxy = config["playerok"]["api"]["proxy"] or "❌ Не задано"
+    proxy = esc(display_proxy(config["playerok"]["api"]["proxy"])) or "❌ Не задано"
     
     await throw_float_message(
         state=state,
@@ -167,7 +169,7 @@ async def callback_enter_tg_proxy(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.SettingsStates.waiting_for_tg_proxy)
     
     config = sett.get("config")
-    proxy = config["telegram"]["api"]["proxy"] or "❌ Не задано"
+    proxy = esc(display_proxy(config["telegram"]["api"]["proxy"])) or "❌ Не задано"
     
     await throw_float_message(
         state=state,
@@ -516,13 +518,13 @@ async def callback_enter_custom_command_answer(callback: CallbackQuery, state: F
         
         await state.set_state(states.CustomCommandsStates.waiting_for_custom_command_answer)
         custom_commands = sett.get("custom_commands")
-        custom_command_answer = "\n".join(custom_commands[command]) or "❌ Не задано"
+        custom_command_answer = esc("\n".join(custom_commands[command])) or "❌ Не задано"
         
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.comm_page_float_text(
-                f"💬 Введите новый <b>текст ответа</b> команды <code>{command}</code>:"
+                f"💬 Введите новый <b>текст ответа</b> команды <code>{esc(command)}</code>:"
                 f"\n\n・ <b>Текущее:</b> <blockquote>{custom_command_answer}</blockquote>"
             ),
             reply_markup=templ.back_kb(calls.CustomCommandPage(command=command).pack())

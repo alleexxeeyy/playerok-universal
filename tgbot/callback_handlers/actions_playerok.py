@@ -5,6 +5,8 @@ from aiogram.fsm.context import FSMContext
 from playerokapi.enums import ItemDealStatuses
 from settings import Settings as sett
 
+from core.text import esc
+
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
@@ -38,7 +40,7 @@ async def callback_fast_send_fast_reply(callback: CallbackQuery, callback_data: 
             state=state,
             message=callback.message,
             text=templ.do_action_text(
-                f"✅ Быстрое сообщение <b>успешно отправлено</b>: <blockquote>{reply_text}</blockquote>"
+                f"✅ Быстрое сообщение <b>успешно отправлено</b>: <blockquote>{esc(reply_text)}</blockquote>"
             ),
             reply_markup=templ.destroy_kb()
         )
@@ -157,7 +159,7 @@ async def callback_fast_sel_message_template(callback: CallbackQuery, callback_d
     await state.update_data(mt_id=mt_id)
 
     mt = next((mt for mt in mts if mt.id == mt_id), None)
-    mt_str = f"<b>{mt.title}</b>\n{mt.text}"
+    mt_str = f"<b>{esc(mt.title)}</b>\n{esc(mt.text)}"
     await state.update_data(mt_str=mt_str)
 
     await throw_float_message(
@@ -190,7 +192,7 @@ async def callback_sel_message_template(callback: CallbackQuery, callback_data: 
         deal = acc.get_deal(deal_id)
 
     mt = next((mt for mt in mts if mt.id == mt_id), None)
-    mt_str = f"<b>{mt.title}</b>\n{mt.text}"
+    mt_str = f"<b>{esc(mt.title)}</b>\n{esc(mt.text)}"
     await state.update_data(mt_str=mt_str)
 
     await throw_float_message(

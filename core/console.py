@@ -13,6 +13,8 @@ from rich.segment import ControlType
 from rich.table import Table
 from rich.text import Text
 
+from core.text import mask_secrets
+
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # PREFIX модулей: цвет + имя + серая точка — «autostars ·»; имя уезжает в колонку источника
@@ -119,8 +121,8 @@ class ConsoleHandler(logging.Handler):
     def emit(self, record: logging.LogRecord):
         try:
             message = record.getMessage()
-            if record.exc_info:
-                message += "\n" + logging.Formatter().formatException(record.exc_info)
+            if record.exc_info or record.exc_text:
+                message += "\n" + (record.exc_text or logging.Formatter().formatException(record.exc_info))
             renderable = getattr(record, "renderable", None)
             empty = not ANSI_RE.sub("", message).strip()
             if empty and renderable is None: # logger.info("") модули ставили как разделитель — в новой консоли он лишний
@@ -151,7 +153,7 @@ class PlainFormatter(logging.Formatter):
         message = ANSI_RE.sub("", super().format(record))
         renderable = getattr(record, "renderable", None)
         if renderable is not None:
-            message += "\n" + render_plain(renderable)
+            message += "\n" + mask_secrets(render_plain(renderable))
         return message
 
 

@@ -9,7 +9,7 @@ from .. import callback_datas as calls
 def auth_text():
     config = sett.get("config")
     
-    cookies = config["playerok"]["api"]["cookies"][:30] + ("*" * 10) or "❌ Не задано"
+    cookies = f"✅ Заданы ({len(config['playerok']['api']['cookies'])} симв.)" if config["playerok"]["api"]["cookies"] else "❌ Не задано"
     user_agent = config["playerok"]["api"]["user_agent"] or "❌ Не задано"
     
     txt = textwrap.dedent(f"""
@@ -24,7 +24,7 @@ def auth_text():
 def auth_kb():
     config = sett.get("config")
     
-    cookies = config["playerok"]["api"]["cookies"][:30] + ("*" * 10) or "❌ Не задано"
+    cookies = f"✅ Заданы ({len(config['playerok']['api']['cookies'])} симв.)" if config["playerok"]["api"]["cookies"] else "❌ Не задано"
     user_agent = config["playerok"]["api"]["user_agent"] or "❌ Не задано"
     
     rows = [

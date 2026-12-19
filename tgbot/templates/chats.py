@@ -6,8 +6,8 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from playerokapi.types import Chat
 from playerokapi.enums import ChatTypes, ItemDealStatuses
-from utils import strip_html
 
+from core.text import esc
 from .. import callback_datas as calls
 
 
@@ -45,8 +45,8 @@ def _get_chat_info(chat: Chat):
             elif msg.deal.status == ItemDealStatuses.HAS_PROBLEM:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Покупатель сообщил о проблеме*</i></a>'
         elif msg.text:
-            msg_text = strip_html(msg.text.replace("\n", " "))
-            msg_text = msg_text[:48] + ("..." if len(msg_text) > 48 else "")
+            msg_text = msg.text.replace("\n", " ")
+            msg_text = esc(msg_text[:48] + ("..." if len(msg_text) > 48 else ""))
         elif not all((msg.text, msg.images)):
             msg_text = "<i>*Без сообщения*</i>"
         
@@ -83,7 +83,7 @@ def chats_text(chats: list[Chat], page=0):
     for chat in list(chats)[start_offset:end_offset]:
         username, msg, msg_date = _get_chat_info(chat)
         chats_frmtd += (
-            f"<b>{username}</b> ・ {msg_date}"
+            f"<b>{esc(username)}</b> ・ {msg_date}"
             f"\n      ┗ {msg}\n\n"
         )
 

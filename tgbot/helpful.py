@@ -1,5 +1,6 @@
 import time
 import asyncio
+import logging
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     InlineKeyboardMarkup, 
@@ -9,9 +10,21 @@ from aiogram.types import (
     FSInputFile,
     LinkPreviewOptions
 )
-from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter
+from logging import getLogger
+
+from core.text import mask_values, plain_text, safe_error
+from settings import Settings as sett
 
 from . import templates as templ
+
+
+logger = getLogger("universal.telegram")
+
+TEXT_LIMIT = 4096
+CAPTION_LIMIT = 1024
+TOO_LONG_ERRORS = ("message is too long", "caption is too long", "message_too_long", "caption_too_long", "text is too long")
+_failed_chats = set()
 
 
 async def do_auth(message: Message, state: FSMContext) -> Message | None:
@@ -58,16 +71,7 @@ async def do_auth(message: Message, state: FSMContext) -> Message | None:
 async def send_access_request(bot, user_id: int, username: str | None, name: str | None):
     from core import access
 
-    for admin_id in access.get_signed_users():
-        try:
-            await bot.send_message(
-                chat_id=admin_id,
-                text=templ.access_request_text(user_id, username, name),
-                reply_markup=templ.access_request_kb(user_id),
-                parse_mode="HTML"
-            )
-        except Exception:
-            pass
+    await broadcast(bot, access.get_signed_users(), templ.access_request_text(user_id, username, name), templ.access_request_kb(user_id))
 
 
 async def show_module_checks(message: Message, state: FSMContext, header: str, names: list[str], back_cb: str):
@@ -226,13 +230,58 @@ def need_new_message(message: Message, bot, send: bool) -> bool:
     return False
 
 
-async def try_edit_message(bot, chat_id, message_id, text, photo, reply_markup, callback, **kwargs):
+def _proxy_secrets(proxy: str) -> list[str]:
+    rest = (proxy or "").strip().split("://", 1)[-1]
+    if "@" in rest:
+        creds = rest.rsplit("@", 1)[0]
+        return [creds, creds.partition(":")[2]]
+    parts = rest.split(":")
+    return [f"{parts[2]}:{parts[3]}", parts[3]] if len(parts) == 4 else []
+
+
+def known_secrets() -> list[str]:
+    # секреты самого бота: в ошибке они могут оказаться целиком (URL с токеном, прокси с паролем)
     try:
+        config = sett.get("config")
+        secrets = [config["telegram"]["api"]["token"]]
+        secrets += _proxy_secrets(config["telegram"]["api"]["proxy"]) + _proxy_secrets(config["playerok"]["api"]["proxy"])
+        for part in (config["playerok"]["api"]["cookies"] or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name in ("token", "refresh", "access"):
+                secrets.append(value.strip())
+        return secrets
+    except Exception:
+        return []
+
+
+def _fit(text: str, limit: int) -> str:
+    # Telegram считает длину в UTF-16: эмодзи занимают по два места
+    data = text.encode("utf-16-le")
+    if len(data) <= limit * 2:
+        return text
+    return data[:(limit - 1) * 2].decode("utf-16-le", "ignore") + "…"
+
+
+async def _send_html(send, text: str | None, limit: int):
+    # Telegram не принял разметку или длину (покупатель написал «<3», длинная ошибка) — отправляем простым текстом, а не теряем
+    text = mask_values(text, known_secrets())
+    try:
+        return await send(text, "HTML")
+    except TelegramBadRequest as e:
+        error = (e.message or "").lower()
+        if "can't parse entities" not in error and not any(m in error for m in TOO_LONG_ERRORS):
+            raise
+        logger.debug(f"Telegram не принял сообщение с разметкой ({e.message}), отправляю простым текстом")
+        return await send(_fit(plain_text(text), limit), None)
+
+
+async def try_edit_message(bot, chat_id, message_id, text, photo, reply_markup, callback, **kwargs):
+    async def edit(text, parse_mode):
         if photo:
             media = InputMediaPhoto(
                 media=FSInputFile(photo),
                 caption=text,
-                parse_mode="HTML"
+                parse_mode=parse_mode
             )
             return await bot.edit_message_media(
                 chat_id=chat_id,
@@ -246,11 +295,13 @@ async def try_edit_message(bot, chat_id, message_id, text, photo, reply_markup, 
             message_id=message_id,
             text=text,
             reply_markup=reply_markup,
-            parse_mode="HTML",
+            parse_mode=parse_mode,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
             **kwargs
         )
 
+    try:
+        return await _send_html(edit, text, CAPTION_LIMIT if photo else TEXT_LIMIT)
     except TelegramAPIError as e:
         msg = e.message.lower()
 
@@ -269,24 +320,48 @@ async def try_edit_message(bot, chat_id, message_id, text, photo, reply_markup, 
 
 
 async def send_new_message(bot, chat_id, text, photo, reply_markup, reply_to, **kwargs):
-    if photo:
-        return await bot.send_photo(
+    async def send(text, parse_mode):
+        if photo:
+            return await bot.send_photo(
+                chat_id=chat_id,
+                photo=FSInputFile(photo),
+                caption=text,
+                reply_markup=reply_markup,
+                parse_mode=parse_mode,
+                **kwargs
+            )
+        return await bot.send_message(
             chat_id=chat_id,
-            photo=FSInputFile(photo),
-            caption=text,
+            text=text,
             reply_markup=reply_markup,
-            parse_mode="HTML",
+            parse_mode=parse_mode,
+            reply_to_message_id=reply_to,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
             **kwargs
         )
-    return await bot.send_message(
-        chat_id=chat_id,
-        text=text,
-        reply_markup=reply_markup,
-        parse_mode="HTML",
-        reply_to_message_id=reply_to,
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
-        **kwargs
-    )
+
+    return await _send_html(send, text, CAPTION_LIMIT if photo else TEXT_LIMIT)
+
+
+async def broadcast(bot, chat_ids, text: str, reply_markup: InlineKeyboardMarkup = None) -> int:
+    # каждому получателю отдельно: один заблокировавший бота не обрывает рассылку остальным
+    sent = 0
+    for chat_id in chat_ids:
+        try:
+            try:
+                await send_new_message(bot, chat_id, text, None, reply_markup, None)
+            except TelegramRetryAfter as e:
+                if e.retry_after > 30:
+                    raise
+                await asyncio.sleep(e.retry_after) # флуд-контроль Telegram — одна повторная попытка, а не потеря уведомления
+                await send_new_message(bot, chat_id, text, None, reply_markup, None)
+            sent += 1
+            _failed_chats.discard(chat_id)
+        except Exception as e:
+            level = logging.DEBUG if chat_id in _failed_chats else logging.WARNING # про один и тот же чат предупреждаем один раз
+            _failed_chats.add(chat_id)
+            logger.log(level, f"Не удалось отправить сообщение в Telegram-чат {chat_id}: {safe_error(e)}")
+    return sent
 
 
 async def throw_float_message(

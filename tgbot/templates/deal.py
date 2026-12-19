@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from playerokapi.types import ItemDeal
 from playerokapi.enums import ItemDealDirections, ItemDealStatuses, MessageTemplateTypes
 
+from core.text import esc
 from .. import callback_datas as calls
 
 
@@ -43,12 +44,12 @@ def deal_text(deal: ItemDeal):
     if deal.item.data_fields:
         data_str = "<b>💾 Данные:</b>"
         for df in deal.item.data_fields:
-            data_str += f"\n・ <b>{df.label}:</b> {df.value}"
+            data_str += f"\n・ <b>{esc(df.label)}:</b> {esc(df.value)}"
     
     problem = ""
     if deal.has_problem and deal.status_description:
         title, text = deal.status_description.split("\n\n")
-        status_desc_str = f"<b>{title}</b>\n{text}"
+        status_desc_str = f"<b>{esc(title)}</b>\n{esc(text)}"
         problem = f"\n\n<b>🤬 Проблема:</b> <blockquote>{status_desc_str}</blockquote>"
 
     iso_dt = deal.created_at
@@ -60,8 +61,8 @@ def deal_text(deal: ItemDeal):
     
     txt = textwrap.dedent(f"""
         <b>📄📋 Страница сделки</b>
-        \n<b>👤 Покупатель:</b> {username}\n<b>🏷️ Статус:</b> {status_str}
-        \n<b>🛍️ Товар:</b> {item_name} <a href="{item_image}">(Изображение)</a>\n<b>💰 Цена:</b> {item_price}₽ {problem}
+        \n<b>👤 Покупатель:</b> {esc(username)}\n<b>🏷️ Статус:</b> {status_str}
+        \n<b>🛍️ Товар:</b> {esc(item_name)} <a href="{esc(item_image)}">(Изображение)</a>\n<b>💰 Цена:</b> {item_price}₽ {problem}
         \n{data_str}
         \n<b>📅 Дата создания:</b> {date}
     """)

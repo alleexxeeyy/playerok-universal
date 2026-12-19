@@ -19,6 +19,7 @@ from utils import normalize_custom_api_url
 
 from . import router as main_router, denied_router, groups_router, module_router
 from . import templates as templ
+from .helpful import broadcast
 
 
 logger = logging.getLogger("universal.telegram")
@@ -179,37 +180,16 @@ class TelegramBot:
             except: pass
 
     async def call_seller(self, username: str, chat_id: int | str):
-        config = sett.get("config")
-        for user_id in config["telegram"]["bot"]["signed_users"]:
-            await self.bot.send_message(
-                chat_id=user_id, 
-                text=templ.call_seller_text(username, chat_id),
-                reply_markup=templ.call_seller_kb(chat_id),
-                parse_mode="HTML"
-            )
+        await broadcast(self.bot, access.get_signed_users(), templ.call_seller_text(username, chat_id), templ.call_seller_kb(chat_id))
         
     async def log_event(self, text: str, kb: InlineKeyboardMarkup | None = None):
-        config = sett.get("config")
-        chat_id = config["playerok"]["notifications"]["chat_id"]
+        chat_id = sett.get("config")["playerok"]["notifications"]["chat_id"]
         if not chat_id:
-            for user_id in config["telegram"]["bot"]["signed_users"]:
-                await self.bot.send_message(
-                    chat_id=user_id, 
-                    text=text, 
-                    reply_markup=kb, 
-                    parse_mode="HTML"
-                )
+            await broadcast(self.bot, access.get_signed_users(), text, kb)
         elif access.is_signed_chat(chat_id): # участники доверенной группы сами жмут кнопки уведомлений
-            await self.bot.send_message(
-                chat_id=chat_id, 
-                text=text, 
-                reply_markup=kb, 
-                parse_mode="HTML"
-            )
+            await broadcast(self.bot, [chat_id], text, kb)
         else:
-            await self.bot.send_message(
-                chat_id=chat_id, 
-                text=f'{text}\n<span class="tg-spoiler">Переключите чат логов на чат с ботом, чтобы отображалось меню с действиями</span>', 
-                reply_markup=None, 
-                parse_mode="HTML"
+            await broadcast(
+                self.bot, [chat_id],
+                f'{text}\n<span class="tg-spoiler">Переключите чат логов на чат с ботом, чтобы отображалось меню с действиями</span>'
             )

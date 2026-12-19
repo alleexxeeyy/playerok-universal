@@ -2,6 +2,7 @@ import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from settings import Settings as sett
+from core.text import esc, display_proxy
 
 from .. import callback_datas as calls
 
@@ -9,9 +10,9 @@ from .. import callback_datas as calls
 def conn_text():
     config = sett.get("config")
     
-    pl_proxy = config["playerok"]["api"]["proxy"] or "❌ Не задано"
-    tg_proxy = config["telegram"]["api"]["proxy"] or "❌ Не задано"
-    tg_custom_api_url = config["telegram"]["api"]["custom_api_url"] or "❌ Не задано"
+    pl_proxy = esc(display_proxy(config["playerok"]["api"]["proxy"])) or "❌ Не задано"
+    tg_proxy = esc(display_proxy(config["telegram"]["api"]["proxy"])) or "❌ Не задано"
+    tg_custom_api_url = esc(config["telegram"]["api"]["custom_api_url"]) or "❌ Не задано"
     requests_timeout = config["playerok"]["api"]["requests_timeout"] or "❌ Не задано"
 
     txt = textwrap.dedent(f"""
@@ -32,8 +33,8 @@ def conn_text():
 def conn_kb():
     config = sett.get("config")
     
-    pl_proxy = config["playerok"]["api"]["proxy"] or "❌ Не задано"
-    tg_proxy = config["telegram"]["api"]["proxy"] or "❌ Не задано"
+    pl_proxy = display_proxy(config["playerok"]["api"]["proxy"]) or "❌ Не задано"
+    tg_proxy = display_proxy(config["telegram"]["api"]["proxy"]) or "❌ Не задано"
     tg_custom_api_url = config["telegram"]["api"]["custom_api_url"] or "❌ Не задано"
     requests_timeout = config["playerok"]["api"]["requests_timeout"] or "❌ Не задано"
 

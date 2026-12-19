@@ -27,6 +27,8 @@ from core.modules import (
     install_staged_module
 )
 
+from core.text import esc, display_proxy
+
 from .. import templates as templ
 from .. import states
 from .. import callback_datas as calls
@@ -137,7 +139,7 @@ async def handler_waiting_for_user_agent(message: types.Message, state: FSMConte
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text(f"✅ <b>User Agent</b> был успешно изменён на <b>{user_agent}</b>" + templ.RESTART_NOTE),
+            text=templ.auth_float_text(f"✅ <b>User Agent</b> был успешно изменён на <b>{esc(user_agent)}</b>" + templ.RESTART_NOTE),
             reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="auth").pack())
         )
     except Exception as e:
@@ -169,7 +171,7 @@ async def handler_waiting_for_pl_proxy(message: types.Message, state: FSMContext
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text(f"✅ <b>Прокси для Playerok</b> был успешно изменён на <b>{proxy}</b>" + templ.RESTART_NOTE),
+            text=templ.auth_float_text(f"✅ <b>Прокси для Playerok</b> был успешно изменён на <b>{esc(display_proxy(proxy))}</b>" + templ.RESTART_NOTE),
             reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack())
         )
     except Exception as e:
@@ -201,7 +203,7 @@ async def handler_waiting_for_tg_proxy(message: types.Message, state: FSMContext
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text(f"✅ <b>Прокси для Telegram</b> был успешно изменён на <b>{proxy}</b>" + templ.RESTART_NOTE),
+            text=templ.auth_float_text(f"✅ <b>Прокси для Telegram</b> был успешно изменён на <b>{esc(display_proxy(proxy))}</b>" + templ.RESTART_NOTE),
             reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack())
         )
     except Exception as e:
@@ -480,7 +482,7 @@ async def handler_waiting_for_new_fast_reply_text(message: types.Message, state:
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.new_fast_reply_text(f"✅ <b>Быстрый ответ</b> успешно добавлен: <blockquote>{text}</blockquote>"),
+            text=templ.new_fast_reply_text(f"✅ <b>Быстрый ответ</b> успешно добавлен: <blockquote>{esc(text)}</blockquote>"),
             reply_markup=templ.back_kb(calls.FastRepliesPagination(page=last_page).pack())
         )
     except Exception as e:
@@ -508,7 +510,7 @@ async def handler_waiting_for_fast_reply_text(message: types.Message, state: FSM
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.new_fast_reply_text(f"✅ <b>Текст авто-ответ</b> был успешно изменён на: <blockquote>{text}</blockquote>"),
+            text=templ.new_fast_reply_text(f"✅ <b>Текст авто-ответ</b> был успешно изменён на: <blockquote>{esc(text)}</blockquote>"),
             reply_markup=templ.back_kb(calls.FastRepliesPagination(page=last_page).pack())
         )
     except Exception as e:

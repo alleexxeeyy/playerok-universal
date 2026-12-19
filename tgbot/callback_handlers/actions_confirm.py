@@ -6,6 +6,8 @@ from aiogram.fsm.context import FSMContext
 from playerokapi.enums import PriorityTypes
 from settings import Settings as sett
 
+from core.text import esc
+
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states as states
@@ -104,7 +106,7 @@ async def callback_confirm_publish_item(callback: CallbackQuery, callback_data: 
             message=callback.message, 
             text=templ.item_float_text(
                 "✔️ Подтвердите <b>публикацию товара</b>:"
-                f"\n\n・ <b>Товар:</b> {item.name}"
+                f"\n\n・ <b>Товар:</b> {esc(item.name)}"
                 f"\n・ <b>Приоритет:</b> {status_str}"
             ), 
             reply_markup=templ.confirm_kb(
@@ -141,13 +143,13 @@ async def callback_confirm_raise_item(callback: CallbackQuery, state: FSMContext
         if item.priority == PriorityTypes.DEFAULT:
             text = (
                 "✔️ Подтвердите <b>повышение приоритета</b>:"
-                f"\n\n・ <b>Товар:</b> {item.name}"
+                f"\n\n・ <b>Товар:</b> {esc(item.name)}"
                 f"\n・ <b>Приоритет:</b> Премиум ({prem_st.price}₽)"
             )
         else:
             text = (
                 "✔️ Подтвердите <b>поднятие товара</b>:"
-                f"\n\n・ <b>Товар:</b> {item.name}"
+                f"\n\n・ <b>Товар:</b> {esc(item.name)}"
                 f"\n・ <b>Стоимость:</b> {prem_st.price}₽"
             )
 
@@ -182,7 +184,7 @@ async def callback_confirm_delete_item(callback: CallbackQuery, state: FSMContex
             message=callback.message, 
             text=templ.item_float_text(
                 "✔️ Подтвердите <b>удаление товара</b>:"
-                f"\n\n・ <b>Товар:</b> {item.name}"
+                f"\n\n・ <b>Товар:</b> {esc(item.name)}"
             ), 
             reply_markup=templ.confirm_kb(
                 confirm_cb=calls.DeleteItem(id=item.id).pack(), 

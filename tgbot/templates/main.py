@@ -2,6 +2,7 @@ import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from utils import github_str_to_dt
+from core.text import esc
 from .. import callback_datas as calls
 
 
@@ -44,18 +45,20 @@ def destroy_kb():
 
 
 def new_release_text(release):
-    tag = release["tag_name"]
-    desc = release.get("body", "Без описания")
+    tag = esc(release["tag_name"])
+    desc = str(release.get("body") or "Без описания")
+    if len(desc) > 3500:
+        desc = desc[:3500] + "…"
     url = release["html_url"]
     published_at = github_str_to_dt(
         release["published_at"]
     ).strftime("%d.%m.%Y %H:%M:%S")
 
-    txt = textwrap.dedent(f"""
-        <b>🚀 Доступна новая версия — <a href="{url}">{tag}</a></b>
-        \n<b>💎 Изменения:</b>\n<blockquote>{desc}</blockquote>
-        \n<b>📅 Дата выхода:</b> {published_at}
-    """)
+    txt = (
+        f'\n<b>🚀 Доступна новая версия — <a href="{url}">{tag}</a></b>\n'
+        f"\n<b>💎 Изменения:</b>\n<blockquote>{esc(desc)}</blockquote>\n"
+        f"\n<b>📅 Дата выхода:</b> {published_at}\n"
+    )
     return txt
 
 
@@ -197,7 +200,7 @@ def sign_text(placeholder: str):
 
 def call_seller_text(username: str, chat_id: str):
     txt = textwrap.dedent(f"""
-        ❗ <b>{username}</b> вызывает вас в <a href="https://playerok.com/chats/{chat_id}">чат</a>
+        ❗ <b>{esc(username)}</b> вызывает вас в <a href="https://playerok.com/chats/{chat_id}">чат</a>
     """)
     return txt
 

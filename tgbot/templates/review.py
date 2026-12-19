@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from playerokapi.types import Review
 from playerokapi.enums import ReviewStatuses
 
+from core.text import esc
 from .. import callback_datas as calls
 
 
@@ -13,7 +14,7 @@ def review_text(review: Review):
     username = review.creator.username
     rating = "⭐" * (review.rating or 5)
     
-    text = f"<blockquote>{review.text}</blockquote>" if review.text else "<i>Без текста</i>"
+    text = f"<blockquote>{esc(review.text)}</blockquote>" if review.text else "<i>Без текста</i>"
     item = review.deal.item
     
     item_name = item.name
@@ -37,9 +38,9 @@ def review_text(review: Review):
     
     txt = textwrap.dedent(f"""
         <b>📄🌟 Страница отзыва</b>
-        \n<b>👤 Оставил:</b> {username}\n<b>🔃 Статус:</b> {status_str}
+        \n<b>👤 Оставил:</b> {esc(username)}\n<b>🔃 Статус:</b> {status_str}
         \n<b>✨ Оценка:</b> {rating}\n<b>🏷️ Текст:</b> {text}
-        \n<b>🛍️ Товар:</b> {item_name}\n<b>💰 Цена:</b> {item_price}
+        \n<b>🛍️ Товар:</b> {esc(item_name)}\n<b>💰 Цена:</b> {item_price}
         \n<b>📅 Дата создания:</b> {date}
     """)
     return txt

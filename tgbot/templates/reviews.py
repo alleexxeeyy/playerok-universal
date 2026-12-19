@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from playerokapi.types import Review
 from playerokapi.enums import ReviewStatuses
 
+from core.text import esc
 from .. import callback_datas as calls
 
 
@@ -14,7 +15,7 @@ def _get_review_info(review: Review):
     username = review.creator.username
     rating = "⭐" * (review.rating or 5)
     
-    text = review.text[:64] + ("..." if len(review.text) > 64 else "") if review.text else "<i>Без текста</i>"
+    text = esc(review.text[:64] + ("..." if len(review.text) > 64 else "")) if review.text else "<i>Без текста</i>"
     item_name = review.deal.item.name[:48] + ("..." if len(review.deal.item.name) > 48 else "")
 
     status = review.status
@@ -54,7 +55,7 @@ def reviews_text(reviews: list[Review], page=0):
     for review in list(reviews)[start_offset:end_offset]:
         username, rating, text, item_name, status_sym, status_str, date = _get_review_info(review)
         reviews_frmtd += (
-            f"<b>{status_sym} {username}</b> ・ {rating} ・ {date}"
+            f"<b>{status_sym} {esc(username)}</b> ・ {rating} ・ {date}"
             f"\n      ┗ {text}\n\n"
         )
 

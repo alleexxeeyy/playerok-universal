@@ -21,6 +21,8 @@ from settings import Settings as sett
 from core.blacklist import get_blacklist_entry, add_to_blacklist, remove_from_blacklist
 from core.modules import install_staged_module, clear_module_import_dir, ModuleImportError
 
+from core.text import esc
+
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
@@ -830,7 +832,7 @@ async def callback_add_new_custom_command(callback: CallbackQuery, state: FSMCon
         await throw_float_message(
             state=state,
             message=callback.message,
-            text=templ.new_comm_float_text(f"✅ <b>Команда</b> <code>{command}</code> была успешно добавлена"),
+            text=templ.new_comm_float_text(f"✅ <b>Команда</b> <code>{esc(command)}</code> была успешно добавлена"),
             reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
         )
     except Exception as e:
@@ -859,7 +861,7 @@ async def callback_confirm_deleting_custom_command(callback: CallbackQuery, stat
         await throw_float_message(
             state=state,
             message=callback.message,
-            text=templ.comm_page_float_text(f"🗑️ Подтвердите <b>удаление команды</b> <code>{command}</code>:"),
+            text=templ.comm_page_float_text(f"🗑️ Подтвердите <b>удаление команды</b> <code>{esc(command)}</code>:"),
             reply_markup=templ.confirm_kb(
                 confirm_cb="delete_custom_command", 
                 cancel_cb=calls.CustomCommandPage(command=command).pack()
@@ -895,7 +897,7 @@ async def callback_delete_custom_command(callback: CallbackQuery, state: FSMCont
         await throw_float_message(
             state=state,
             message=callback.message,
-            text=templ.comm_page_float_text(f"✅ <b>Команда</b> <code>{command}</code> была удалена"),
+            text=templ.comm_page_float_text(f"✅ <b>Команда</b> <code>{esc(command)}</code> была удалена"),
             reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
         )
     except Exception as e:

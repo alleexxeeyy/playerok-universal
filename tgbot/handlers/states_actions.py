@@ -4,6 +4,8 @@ from tempfile import NamedTemporaryFile
 import os
 import asyncio
 
+from core.text import esc
+
 from .. import templates as templ
 from .. import states
 from ..helpful import throw_float_message
@@ -38,7 +40,7 @@ async def _send_mess(message: types.Message, state: FSMContext):
             raise Exception("❌ Слишком короткий текст")
 
         text = message.text
-        sent_msg += message.text
+        sent_msg += esc(message.text)
 
     photo_paths = []
     if message.photo:
@@ -59,7 +61,7 @@ async def _send_mess(message: types.Message, state: FSMContext):
 
         if message.caption:
             text = message.caption
-            sent_msg += message.caption
+            sent_msg += esc(message.caption)
             await asyncio.sleep(1)
 
         sent_msg += f", <b>Изображения ({len(photo_paths)})</b>"
@@ -160,7 +162,7 @@ async def handler_waiting_for_fast_problem_description(message: types.Message, s
             text=templ.do_action_text(
                 f"✔️ Подтвердите <b>создание проблемы</b>:"
                 f"\n・ Категория: <blockquote>{mt_str}</blockquote>"
-                f"\n\n・ Описание: <blockquote>{problem_desc}</blockquote>"
+                f"\n\n・ Описание: <blockquote>{esc(problem_desc)}</blockquote>"
             ),
             reply_markup=templ.confirm_kb(
                 confirm_cb=calls.FastReportDealProblem(id=deal_id).pack(),
@@ -196,7 +198,7 @@ async def handler_waiting_for_problem_description(message: types.Message, state:
             text=templ.deal_float_text(
                 f"✔️ Подтвердите <b>создание проблемы</b>:"
                 f"\n・ Категория: <blockquote>{mt_str}</blockquote>"
-                f"\n\n・ Описание: <blockquote>{problem_desc}</blockquote>"
+                f"\n\n・ Описание: <blockquote>{esc(problem_desc)}</blockquote>"
             ),
             reply_markup=templ.confirm_kb(
                 confirm_cb=calls.ReportDealProblem(id=deal_id).pack(),

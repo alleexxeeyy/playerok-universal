@@ -6,6 +6,8 @@ from html import escape
 
 from utils import binding_links, piece_delivery_conflicts, piece_conflict_text
 
+from core.text import esc
+
 from .. import templates as templ
 from .. import states
 from .. import callback_datas as calls
@@ -74,7 +76,7 @@ async def handler_waiting_for_new_auto_delivery_message(message: types.Message, 
                 f"✔️ Подтвердите <b>добавление авто-выдачи</b>:"
                 f"\n\n<b>· Товары:</b> {items_frmtd}"
                 f"\n<b>· Тип выдачи:</b> Сообщением"
-                f"\n<b>· Сообщение:</b> {msg}"
+                f"\n<b>· Сообщение:</b> {esc(msg)}"
             ),
             reply_markup=templ.confirm_kb(
                 confirm_cb="add_new_auto_delivery", 
@@ -178,7 +180,7 @@ async def handler_waiting_for_auto_delivery_message(message: types.Message, stat
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.deliv_page_float_text(f"✅ <b>Сообщение авто-выдачи</b> было успешно изменено на: <blockquote>{message.text}</blockquote>"),
+            text=templ.deliv_page_float_text(f"✅ <b>Сообщение авто-выдачи</b> было успешно изменено на: <blockquote>{esc(message.text)}</blockquote>"),
             reply_markup=templ.back_kb(calls.AutoDeliveryPage(index=index).pack())
         )
     except Exception as e:

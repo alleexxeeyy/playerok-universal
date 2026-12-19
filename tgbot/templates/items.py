@@ -6,6 +6,7 @@ from playerokapi.types import Item
 from playerokapi.enums import ItemStatuses
 from utils import strip_html
 
+from core.text import esc
 from .. import callback_datas as calls
 
 
@@ -61,7 +62,7 @@ def items_text(items: list[Item], page=0):
     for item in list(items)[start_offset:end_offset]:
         item_name, item_price, status_str, status_sym = _get_item_info(item)
         items_frmtd += (
-            f"<b>{status_sym} {item_name}</b>"
+            f"<b>{status_sym} {esc(item_name)}</b>"
             f"\n      ┗ {status_str} ・ {item_price}₽\n\n"
         )
 

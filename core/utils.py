@@ -183,6 +183,7 @@ def set_title(title: str):
 def setup_logger(log_file: str = "logs/latest.log"):
     # rich ставится из requirements.txt при запуске — импортируем только после этого
     from core.console import ConsoleHandler, PlainFormatter
+    from core.text import SecretsFilter
 
     os.makedirs("logs", exist_ok=True)
     console_handler = ConsoleHandler()
@@ -200,8 +201,9 @@ def setup_logger(log_file: str = "logs/latest.log"):
     
     for handler in logger.handlers[:]:
         logger.removeHandler(handler)
-    logger.addHandler(console_handler)
-    logger.addHandler(file_handler)
+    for handler in (console_handler, file_handler):
+        handler.addFilter(SecretsFilter()) # latest.log пересылают разработчику — прокси, токены и куки в нём маскируются
+        logger.addHandler(handler)
     
     return logger
     

@@ -6,6 +6,7 @@ from playerokapi.types import ItemDeal
 from playerokapi.enums import ItemDealStatuses
 from utils import strip_html
 
+from core.text import esc
 from .. import callback_datas as calls
 
 
@@ -59,8 +60,8 @@ def deals_text(deals: list[ItemDeal], page=0):
     for deal in list(deals)[start_offset:end_offset]:
         username, item_name, item_price, status_str, status_sym, has_problem = _get_deal_info(deal)
         deals_frmtd += (
-            f"<b>{status_sym} {username}</b> ・ {status_str} ・ {item_price}₽{has_problem}"
-            f"\n      ┗ {item_name}\n\n"
+            f"<b>{status_sym} {esc(username)}</b> ・ {status_str} ・ {item_price}₽{has_problem}"
+            f"\n      ┗ {esc(item_name)}\n\n"
         )
 
     deals_frmtd = deals_frmtd.strip()

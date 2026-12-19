@@ -2,6 +2,7 @@
 import os
 import re
 import sys
+import signal
 import platform
 import importlib
 import subprocess
@@ -11,6 +12,8 @@ from importlib import metadata
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REQUIREMENTS = os.path.join(ROOT, "requirements.txt")
 PIP_TIMEOUT = 900
+SUPERVISED_ENV = "UNIVERSAL_SUPERVISED"
+RESTART_CODE = 75 # не менять: его ждёт уже запущенный надзиратель прошлой версии
 
 _LINE_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*([^;]*?)\s*(?:;\s*(.*))?$")
 _MARKER_RE = re.compile(r"""^\s*(sys_platform|platform_system|os_name|python_version)\s*(==|!=|>=|<=|>|<)\s*["']([^"']*)["']\s*$""")
@@ -134,3 +137,26 @@ def ensure_requirements(path: str = REQUIREMENTS) -> bool:
         return True
     print(f"Установите их вручную командой: \"{sys.executable}\" -m pip install -r \"{path}\"", flush=True)
     return False
+
+
+def supervise() -> int | None:
+    # на Windows os.execv не подменяет процесс, а запускает новый рядом: start.bat видит выход и встаёт на pause посреди лога.
+    # Поэтому бот работает дочерним процессом, а этот, лёгкий, запускает его заново, когда тот выходит с RESTART_CODE
+    if sys.platform != "win32" or os.environ.get(SUPERVISED_ENV):
+        return None
+    args = [sys.executable] + (getattr(sys, "orig_argv", None) or [sys.executable] + sys.argv)[1:]
+    env = dict(os.environ, **{SUPERVISED_ENV: "1"})
+    stopping = []
+    # Ctrl + C получает и сам бот — надзиратель только запоминает его и ждёт, пока бот закроется
+    previous = signal.signal(signal.SIGINT, lambda *args: stopping.append(True))
+    try:
+        while True:
+            try:
+                process = subprocess.Popen(args, env=env)
+            except OSError:
+                return None # не вышло — бот запустится прямо в этом процессе, как раньше
+            code = process.wait()
+            if code != RESTART_CODE or stopping:
+                return code - (1 << 32) if code >= (1 << 31) else code # Windows отдаёт беззнаковый (Ctrl+C — 0xC000013A), sys.exit ждёт int32
+    finally:
+        signal.signal(signal.SIGINT, previous)

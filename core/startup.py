@@ -9,7 +9,7 @@ from logging import getLogger
 from core import bootreport
 from core.modules import load_modules, set_modules, get_modules, connect_modules
 from core.handlers import call_bot_event
-from core.utils import get_main_loop, run_async_in_thread, restart
+from core.utils import get_main_loop, run_on_main_loop, run_async_in_thread, restart
 
 
 logger = getLogger("universal.startup")
@@ -70,7 +70,7 @@ def start_modules(attach_routers=None) -> list:
     set_modules(modules)
     if attach_routers: # роутеры до хуков модулей — как при обычном запуске
         attach_routers(modules)
-    asyncio.run(connect_modules(modules))
+    run_on_main_loop(connect_modules(modules))
     return modules
 
 
@@ -138,7 +138,7 @@ def _launch(chat_id: int | None, message_id: int | None):
         asyncio.run_coroutine_threadsafe(tgbot.refresh_polling(), tgbot.loop).result(30)
 
         asyncio.run_coroutine_threadsafe(start_playerok_bot(), get_main_loop()).result(300)
-        asyncio.run(call_bot_event("ON_INIT"))
+        run_on_main_loop(call_bot_event("ON_INIT"))
 
         set_problem(None)
         logger.info(f"{Fore.LIGHTYELLOW_EX}Бот запущен без перезагрузки")

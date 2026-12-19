@@ -18,6 +18,25 @@ from playerokapi.types import (
 )
 
 
+ROLE_NAMES = {
+    UserTypes.USER: "Пользователь",
+    UserTypes.MODERATOR: "Модератор",
+    UserTypes.BOT: "Бот",
+    UserTypes.CHECKER: "Проверяющий",
+    UserTypes.POSTMODERATOR: "Постмодератор",
+    UserTypes.SECURITY: "Служба безопасности"
+}
+
+
+def _created_at(iso_dt: str | None) -> str:
+    if not iso_dt:
+        return "-"
+    if iso_dt.endswith("Z"):
+        iso_dt = iso_dt[:-1] + "+00:00"
+    dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
+    return dt.strftime("%d.%m %H:%M:%S")
+
+
 @dataclass
 class MsgAccount:
     id: str
@@ -34,29 +53,8 @@ def msg_account(data: AccountProfile) -> MsgAccount:
     if not data:
         return None
     
-    role = "-"
-    if data.role == UserTypes.USER:
-        role = "Пользователь"
-    elif data.role == UserTypes.MODERATOR:
-        role = "Модератор"
-    elif data.role == UserTypes.BOT:
-        role = "Бот"
-    elif data.role == UserTypes.CHECKER:
-        role = "Проверяющий"
-    elif data.role == UserTypes.POSTMODERATOR:
-        role = "Постмодератор"
-    elif data.role == UserTypes.SECURITY:
-        role = "Служба безопасности"
-
-    cr_at = "-"
-    iso_dt = data.created_at
-
-    if iso_dt:
-        if iso_dt.endswith("Z"):
-            iso_dt = iso_dt[:-1] + "+00:00"
-
-        dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-        cr_at = dt.strftime("%d.%m %H:%M:%S")
+    role = ROLE_NAMES.get(data.role, "-")
+    cr_at = _created_at(data.created_at)
 
     return MsgAccount(
         id=data.id or "-",
@@ -87,29 +85,8 @@ def msg_user(data: UserProfile) -> MsgUser:
     if not data:
         return None
     
-    role = "-"
-    if data.role == UserTypes.USER:
-        role = "Пользователь"
-    elif data.role == UserTypes.MODERATOR:
-        role = "Модератор"
-    elif data.role == UserTypes.BOT:
-        role = "Бот"
-    elif data.role == UserTypes.CHECKER:
-        role = "Проверяющий"
-    elif data.role == UserTypes.POSTMODERATOR:
-        role = "Постмодератор"
-    elif data.role == UserTypes.SECURITY:
-        role = "Служба безопасности"
-
-    cr_at = "-"
-    iso_dt = data.created_at
-
-    if iso_dt:
-        if iso_dt.endswith("Z"):
-            iso_dt = iso_dt[:-1] + "+00:00"
-
-        dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-        cr_at = dt.strftime("%d.%m %H:%M:%S")
+    role = ROLE_NAMES.get(data.role, "-")
+    cr_at = _created_at(data.created_at)
 
     return MsgUser(
         id=data.id or "-",

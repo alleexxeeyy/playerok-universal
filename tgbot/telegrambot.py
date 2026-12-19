@@ -83,6 +83,24 @@ class TelegramBot:
                 if router.parent_router is None:
                     main_router.include_router(module_router(module, router))
 
+    def replace_module_routers(self, module, old_routers: list):
+        # перезагрузка модуля: старые роутеры плагина вынимаем вместе с обёртками, новые подключаем как при запуске
+        def replace():
+            # роутер не из папки модуля новый импорт не пересоздаёт — его обёртку оставляем
+            wrappers = [r.parent_router for r in old_routers if r.parent_router is not None and r not in module.telegram_bot_routers]
+            # новый список, а не remove: апдейт, который сейчас идёт по роутерам, дойдёт по старому списку без пропусков
+            main_router.sub_routers = [r for r in main_router.sub_routers if r not in wrappers]
+            self.attach_modules([module])
+
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if self.loop is not None and self.loop.is_running() and running is not self.loop:
+            self.loop.call_soon_threadsafe(replace) # список роутеров aiogram перебирает в своём лупе
+        else:
+            replace()
+
     async def refresh_polling(self):
         # их ON_TELEGRAM_BOT_INIT догнал _enable_module, тут только поллинг под новые роутеры
         self._polling_restart = asyncio.create_task(self._restart_polling())

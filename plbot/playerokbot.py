@@ -1,10 +1,12 @@
 from __future__ import annotations
 import sys
+import json
 import asyncio
 import time
 from datetime import datetime
 import pytz
-from threading import RLock, Lock, Event
+from queue import Queue
+from threading import Thread, RLock, Lock, Event
 import logging
 import textwrap
 from html import escape
@@ -61,7 +63,8 @@ from utils import (
     binding_key,
     rebind_item,
     create_pl_account,
-    notify_pl_session_ended
+    notify_pl_session_ended,
+    get_event_next_time
 )
 from tgbot.telegrambot import (
     get_telegram_bot, 
@@ -98,6 +101,9 @@ def get_playerok_bot() -> PlayerokBot | None:
         return getattr(PlayerokBot, "instance")
 
 
+CHAT_CACHE_TTL = 300
+CHAT_CACHE_LIMIT = 500
+RESTORE_SKIP_TTL = 6 * 3600 # товар, который восстановить нельзя, перепроверяем не чаще — или сразу при смене настроек
 SENT_LOOKBACK = 300 # с запасом на часы ПК, которые расходятся с часами Playerok
 
 
@@ -157,10 +163,16 @@ class PlayerokBot:
             self._bump_run_lock = Lock()
             self._withdrawal_run_lock = Lock()
             self._sent_ids: dict[str, deque] = {} # id своих сообщений по чатам — чтобы не принять старое за только что отправленное
+            # восстановление после продажи ждёт Playerok секундами — в своей очереди, а не в хендлере, иначе выдача плагинов стоит
+            self._after_sale: Queue = Queue()
+            Thread(target=self._after_sale_worker, name="after-sale", daemon=True).start()
+            self._users: set = set()
+            self._users_text = None
+            self._restore_skips: dict[str, tuple] = {} # id товара -> (настройки, время) отказа в восстановлении
 
         self.account = self.playerok_account = create_pl_account().get()
 
-        self.__saved_chats: dict[str, Chat] = {}
+        self.__saved_chats: dict[str, tuple[Chat, float]] = {}
 
     @property
     def sync_client(self):
@@ -184,23 +196,33 @@ class PlayerokBot:
             raise RuntimeError("Клиент PlayerokAPI 2.0 не запущен (движок legacy или бот ещё стартует)")
         return self.runtime.call(coro)
 
+    def _cached_chat(self, key: str, fetch: callable) -> Chat:
+        # чат меняется (последнее сообщение, сделки) — держим недолго и не больше CHAT_CACHE_LIMIT штук
+        now = time.monotonic()
+        cached = self.__saved_chats.get(key)
+        if cached and now - cached[1] < CHAT_CACHE_TTL:
+            return cached[0]
+        chat = fetch()
+        if chat is None:
+            return chat
+        chats = {k: v for k, v in self.__saved_chats.items() if now - v[1] < CHAT_CACHE_TTL}
+        while len(chats) >= CHAT_CACHE_LIMIT:
+            chats.pop(next(iter(chats)))
+        chats[key] = (chat, now)
+        self.__saved_chats = chats
+        return chat
+
     def get_chat_by_id(self, chat_id: str) -> Chat:
-        if chat_id in self.__saved_chats:
-            return self.__saved_chats[chat_id]
-        self.__saved_chats[chat_id] = self.account.get_chat(chat_id)
-        return self.get_chat_by_id(chat_id)
+        return self._cached_chat(chat_id, lambda: self.account.get_chat(chat_id))
 
     def get_chat_by_username(self, username: str) -> Chat:
-        if username in self.__saved_chats:
-            return self.__saved_chats[username]
-        if username.lower() == "поддержка":
-            chat = self.account.get_chat(self.account.support_chat_id)
-        elif username.lower() == "уведомления":
-            chat = self.account.get_chat(self.account.system_chat_id)
-        else:
-            chat = self.account.get_chat_by_username(username)
-        self.__saved_chats[username] = chat
-        return self.get_chat_by_username(username)
+        def fetch():
+            if username.lower() == "поддержка":
+                return self.account.get_chat(self.account.support_chat_id)
+            if username.lower() == "уведомления":
+                return self.account.get_chat(self.account.system_chat_id)
+            return self.account.get_chat_by_username(username)
+        return self._cached_chat(username, fetch)
     
     
     def refresh_account(self):
@@ -414,9 +436,7 @@ class PlayerokBot:
         item_data = copy.deepcopy(item_data)
         user_data = item_data.pop("user")
         user_data["role"] = UserTypes.__members__.get(user_data["role"]) if user_data["role"] else None
-        user = UserProfile(**user_data)
-        user.__account = self.account
-        item_data["user"] = user
+        item_data["user"] = UserProfile(**user_data)
         
         attachment_data = item_data.pop("attachment")
         attachment = FileObject(**attachment_data)
@@ -891,12 +911,20 @@ class PlayerokBot:
         )
         return False
 
+    def _skip_restore(self, item_id: str, sig: str) -> bool:
+        skipped = self._restore_skips.get(item_id)
+        return bool(skipped) and skipped[0] == sig and time.time() - skipped[1] < RESTORE_SKIP_TTL
+
     def restore_item(self, item: Item | MyItem | ItemProfile):
         try:
             name_frmtd = item.name[:32] + ("..." if len(item.name) > 32 else "")
             
             restore_config = sett.get("config")["playerok"]["auto_restore_items"]
             bindings = sett.get("auto_restore_items")
+            # отказ запоминаем до смены настроек: иначе каждые 45 сек лишний запрос и то же предупреждение по каждому товару
+            sig = json.dumps([restore_config, bindings], sort_keys=True, ensure_ascii=False)
+            if self._skip_restore(item.id, sig):
+                return
             included = item_matches_any_binding(item, bindings["included"])
             excluded = item_matches_any_binding(item, bindings["excluded"])
 
@@ -918,9 +946,8 @@ class PlayerokBot:
                     except: return
                     # приоритет мог обновиться, перепроверяем — иначе премиум спишется вопреки настройке
                     is_premium = item.priority is PriorityTypes.PREMIUM
-                    if is_premium and not restore_config["premium"]:
-                        return
-                    if not is_premium and not restore_config["free"]:
+                    if (is_premium and not restore_config["premium"]) or (not is_premium and not restore_config["free"]):
+                        self._restore_skips[item.id] = (sig, time.time())
                         return
 
                 # playerok больше не даёт выставить повторно товары некоторых категорий (аккаунты)
@@ -933,6 +960,7 @@ class PlayerokBot:
                             f"{Fore.WHITE}Включите «Пересоздание» в меню авто-восстановления, "
                             f"чтобы бот пересоздавал такие товары"
                         )
+                        self._restore_skips[item.id] = (sig, time.time())
                         return
                     # товар уже пересоздавали — иначе наплодим дублей
                     if item.id in self.recreated_items:
@@ -1174,10 +1202,7 @@ class PlayerokBot:
 
 
     def _event_datetime(self, latest_event_time, event_interval):
-        last_time = to_timestamp(latest_event_time)
-        if last_time is None:
-            return datetime.now()
-        return datetime.fromtimestamp(last_time + event_interval)
+        return get_event_next_time(latest_event_time, event_interval) # зовут старые плагины
 
     def _update_title(self):
         balance = self.account.profile.balance.value if self.account.profile.balance is not None else "?"
@@ -1287,8 +1312,18 @@ class PlayerokBot:
                 log_blacklisted_deal_kb(event.chat.id, event.deal.id, refunded)
             )
 
+    def _known_users(self) -> set:
+        # множество пересобираем, только когда файл поменялся, — не разбираем весь список на каждое сообщение
+        text = data.text("initialized_users")
+        if text is not self._users_text:
+            try: users = json.loads(text)
+            except (TypeError, ValueError): users = []
+            self._users = set(u for u in users if isinstance(u, (str, int))) if isinstance(users, list) else set()
+            self._users_text = text
+        return self._users
+
     def _initialize_user(self, user_id) -> bool:
-        if user_id in (data.get("initialized_users") or []):
+        if user_id in self._known_users():
             return False
         try:
             with data.edit("initialized_users") as users:
@@ -1297,6 +1332,7 @@ class PlayerokBot:
                 users.append(user_id)
         except StorageWriteError:
             pass
+        self._users.add(user_id) # и при сбое записи: иначе приветствие уходило бы на каждое сообщение
         return True
 
     async def _on_new_message(self, event: NewMessageEvent):
@@ -1346,11 +1382,10 @@ class PlayerokBot:
             and not blacklisted
             and event.message.text is not None
         ):
-            if self._initialize_user(event.message.user.id):
-                return
-
-            custom_commands = sett.get("custom_commands")
-            if event.message.text.lower() in ("!продавец", "!seller"):
+            self._initialize_user(event.message.user.id) # приветствие — только после покупки, а команды работают с первого сообщения
+            command = event.message.text.strip().lower()
+            custom_commands = {str(key).strip().lower(): value for key, value in (sett.get("custom_commands") or {}).items()}
+            if command in ("!продавец", "!seller"):
                 asyncio.run_coroutine_threadsafe(
                     get_telegram_bot().call_seller(event.message.user.username, event.chat.id), 
                     get_telegram_bot_loop()
@@ -1361,9 +1396,9 @@ class PlayerokBot:
                     chat=msg_chat(event.chat)
                 ))
             
-            elif event.message.text.lower() in [key.lower() for key in custom_commands.keys()]:
+            elif command in custom_commands:
                 msg = self._format_msg_text(
-                    "\n".join(custom_commands[event.message.text]),
+                    "\n".join(custom_commands[command]),
                     account=msg_account(self.account.profile),
                     user=msg_user_from_chat(event.chat),
                     chat=msg_chat(event.chat)
@@ -1675,30 +1710,29 @@ class PlayerokBot:
         if event.deal.user.id == self.account.id:
             return
         
-        if sett.get("config")["playerok"]["auto_restore_items"]["sold"]:
-            if not event.deal.item.name:
-                event.deal.item = self.account.get_item(event.deal.item.id)
-                time.sleep(1)
-            
-            for _ in range(3):
-                try: 
-                    items = self.get_my_items(count=12, statuses=[ItemStatuses.SOLD])
-                    
-                    item = next((
-                        i for i in items 
-                        if i.name == event.deal.item.name
-                        and (event.deal.item.priority and i.priority == event.deal.item.priority)
-                    ), None)
-                    if not item:
-                        raise
+        if sett.get("config")["playerok"]["auto_restore_items"]["sold"] and event.deal.item and event.deal.item.id:
+            self._after_sale.put(event.deal.item.id)
 
-                    break
-                except: 
-                    time.sleep(4)
-            else:
-                return
-            
-            self.restore_item(item)
+    def _after_sale_worker(self):
+        while True:
+            self._restore_after_sale(self._after_sale.get())
+
+    def _restore_after_sale(self, item_id: str):
+        # товар ищем по id: по имени среди последних проданных путались одинаковые названия, а без приоритета не находилось ничего
+        error = None
+        for attempt in range(3):
+            try:
+                item = self.account.get_item(item_id)
+                if item.status == ItemStatuses.SOLD:
+                    return self.restore_item(item)
+                error = None
+            except Exception as e:
+                error = e
+            time.sleep(4) # Playerok помечает товар проданным не сразу
+        if error is not None:
+            logger.error(f"{Fore.LIGHTRED_EX}Не удалось восстановить товар {item_id} после продажи: {Fore.WHITE}{safe_error(error)}")
+        else:
+            logger.debug(f"Товар {item_id} так и не стал проданным — восстанавливать нечего")
 
     async def _on_item_sent(self, event: ItemSentEvent):
         if event.deal.user.id == self.account.id or is_blacklisted(self.deal_username(event)):

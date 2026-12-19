@@ -5,6 +5,7 @@ import ctypes
 import hashlib
 import tempfile
 import logging
+import subprocess
 import curl_cffi
 import time
 import asyncio
@@ -26,10 +27,28 @@ def get_main_loop():
     return main_loop
 
 
+def run_on_main_loop(coro, timeout: float | None = None):
+    # хуки модулей — в постоянном лупе: их задачи и сессии не умирают вместе с одноразовым asyncio.run
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if running is main_loop:
+        coro.close()
+        raise RuntimeError("run_on_main_loop нельзя ждать из самого главного лупа")
+    if main_loop.is_running():
+        return asyncio.run_coroutine_threadsafe(coro, main_loop).result(timeout)
+    return main_loop.run_until_complete(coro)
+
+
 def shutdown():
-    for task in asyncio.all_tasks(main_loop):
-        task.cancel()
-    main_loop.call_soon_threadsafe(main_loop.stop)
+    # зовут и из чужих потоков (проверка бана), а задачи лупа можно трогать только из него самого
+    def stop():
+        for task in asyncio.all_tasks(main_loop):
+            task.cancel()
+        main_loop.stop()
+
+    main_loop.call_soon_threadsafe(stop)
 
 
 LOCK_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) # корень бота, а не текущая директория
@@ -161,6 +180,19 @@ def restart(from_tg=False):
 
     release_instance_locks() # иначе новый процесс упрётся в локи, которые держит ещё живой старый
     logger.info("Перезапуск бота...")
+    logging.shutdown() # execv и _exit буферы не сбрасывают — хвост latest.log и консоли терялся
+    try:
+        from core.console import restore_console_mode
+        restore_console_mode()
+        sys.stdout.flush()
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        import bootstrap
+        if os.environ.get(bootstrap.SUPERVISED_ENV):
+            os._exit(bootstrap.RESTART_CODE) # новый процесс запустит bootstrap.supervise
+        subprocess.Popen([python] + args) # не execv: тот на Windows не берёт в кавычки путь с пробелами
+        os._exit(0)
     os.execv(python, [python] + args)
 
 
@@ -177,7 +209,7 @@ def set_title(title: str):
 
 def setup_logger(log_file: str = "logs/latest.log"):
     # rich ставится из requirements.txt при запуске — импортируем только после этого
-    from core.console import ConsoleHandler, PlainFormatter
+    from core.console import ConsoleHandler, PlainFormatter, start_writer
     from core.text import SecretsFilter
 
     os.makedirs("logs", exist_ok=True)
@@ -199,6 +231,7 @@ def setup_logger(log_file: str = "logs/latest.log"):
     for handler in (console_handler, file_handler):
         handler.addFilter(SecretsFilter()) # latest.log пересылают разработчику — прокси, токены и куки в нём маскируются
         logger.addHandler(handler)
+    start_writer()
     
     return logger
     

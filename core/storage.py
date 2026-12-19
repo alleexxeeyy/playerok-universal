@@ -79,6 +79,7 @@ class _Entry:
         self.last_error = None
         self.conflict_warned = False
         self.pending_restore = False
+        self.checking = False # замок держит наблюдатель, а не чужой edit
 
 
 class JsonStore:
@@ -104,7 +105,9 @@ class JsonStore:
 
     def text(self, path: str, default=_UNSET, restore=None) -> str:
         e = self._entry(path, default, restore)
-        if not self._editing() and e.lock.acquire(blocking=False):
+        # наблюдателя ждём (он держит файл миллисекунды), иначе сразу после прямой записи в файл отдали бы прошлое значение;
+        # чужой edit не ждём — внутри него может быть что угодно
+        if not self._editing() and (e.lock.acquire(blocking=False) or (e.checking and e.lock.acquire(timeout=1))):
             try:
                 self._sync(e)
             finally:
@@ -157,6 +160,7 @@ class JsonStore:
         for e in entries:
             if not e.lock.acquire(blocking=False):
                 continue
+            e.checking = True
             try:
                 due = full or now - e.last_full >= self.full_check_interval
                 if due:
@@ -165,6 +169,7 @@ class JsonStore:
             except Exception:
                 logger.debug(f"Ошибка при проверке {_rel(e.path)}", exc_info=True)
             finally:
+                e.checking = False
                 e.lock.release()
 
     def _editing(self) -> bool:

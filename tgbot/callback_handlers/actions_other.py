@@ -1449,7 +1449,14 @@ async def callback_reload_module(callback: CallbackQuery, state: FSMContext):
             )
         
         from core.modules import reload_module
-        await reload_module(uuid)
+        if not await reload_module(uuid):
+            return await throw_float_message(
+                state=state,
+                message=callback.message,
+                text=templ.module_page_float_text("❌ Не удалось перезагрузить модуль — подробности в консоли"),
+                reply_markup=templ.back_kb(calls.ModulePage(uuid=uuid).pack()),
+                callback=callback
+            )
 
         return await callback_module_page(
             callback, calls.ModulePage(uuid=uuid), state

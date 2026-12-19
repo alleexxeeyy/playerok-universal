@@ -2,6 +2,10 @@ import os
 import sys
 
 import bootstrap # до сторонних библиотек: после обновления или на свежей установке их может ещё не быть
+if __name__ == "__main__":
+    exit_code = bootstrap.supervise()
+    if exit_code is not None:
+        sys.exit(exit_code)
 if __name__ == "__main__" and not bootstrap.ensure_requirements():
     if sys.stdin and sys.stdin.isatty():
         try: input("Нажмите Enter, чтобы закрыть окно...")
@@ -139,6 +143,8 @@ if __name__ == "__main__":
         
         check_for_updates()
         configure_config() # в консоли — только токен Telegram, остальное настраивается в самом ТГ-боте
+        from core.console import disable_quick_edit
+        disable_quick_edit() # после ввода токена: вставка правым кликом в QuickEdit привычнее
         from core import notify
         store.set_warning_handler(notify.storage_warning)
 
@@ -151,7 +157,7 @@ if __name__ == "__main__":
             start_modules()
             main_loop.run_until_complete(start_telegram_bot())
             main_loop.run_until_complete(start_playerok_bot())
-            asyncio.run(call_bot_event("ON_INIT"))
+            main_loop.run_until_complete(call_bot_event("ON_INIT"))
             Thread(target=bootreport.send_report, args=(get_modules(),), daemon=True).start()
 
         main_loop.create_task(clear_logs_task())

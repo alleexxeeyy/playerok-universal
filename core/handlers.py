@@ -58,6 +58,20 @@ def get_bot_event_handlers() -> dict[str, list[callable]]:
     return _bot_event_handlers
 
 
+def handler_name(handler) -> str:
+    # у functools.partial и объектов с __call__ нет __qualname__ — иначе падал бы сам except и остальные хендлеры не вызывались
+    func = getattr(handler, "func", handler)
+    return f"{getattr(func, '__module__', '?')}.{getattr(func, '__qualname__', None) or repr(handler)}"
+
+
+def _insert_handler(handlers: list, handler: callable, index: int | None):
+    # -1 плагины передают в смысле «в конец», а insert(-1) ставит перед последним
+    if index is None or index == -1 or index >= len(handlers):
+        handlers.append(handler)
+    else:
+        handlers.insert(index, handler)
+
+
 def set_bot_event_handlers(data: dict[str, list[callable]]):
     """
     Устанавливает новые хендлеры ивентов бота.
@@ -69,7 +83,7 @@ def set_bot_event_handlers(data: dict[str, list[callable]]):
     _bot_event_handlers = data
 
 
-def add_bot_event_handler(event: str, handler: callable, index: int = -1):
+def add_bot_event_handler(event: str, handler: callable, index: int | None = None):
     """
     Добавляет новый хендлер в ивенты бота.
 
@@ -83,7 +97,7 @@ def add_bot_event_handler(event: str, handler: callable, index: int = -1):
     :type index: `int` or `None`
     """
     global _bot_event_handlers
-    _bot_event_handlers[event].insert(index, handler)
+    _insert_handler(_bot_event_handlers.setdefault(event, []), handler, index)
 
 
 def register_bot_event_handlers(handlers: dict[str, list[callable]]):
@@ -97,7 +111,7 @@ def register_bot_event_handlers(handlers: dict[str, list[callable]]):
     for event_type, funcs in handlers.items():
         if event_type not in _bot_event_handlers:
             _bot_event_handlers[event_type] = []
-        _bot_event_handlers[event_type].extend(funcs)
+        _bot_event_handlers[event_type].extend(f for f in funcs if f not in _bot_event_handlers[event_type])
 
 
 def remove_bot_event_handlers(handlers: dict[str, list[callable]]):
@@ -135,7 +149,7 @@ def set_playerok_event_handlers(data: dict[EventTypes, list[callable]]):
     _playerok_event_handlers = data
 
 
-def add_playerok_event_handler(event: EventTypes, handler: callable, index: int = -1):
+def add_playerok_event_handler(event: EventTypes, handler: callable, index: int | None = None):
     """
     Добавляет новый хендлер в ивенты Playerok.
 
@@ -149,7 +163,7 @@ def add_playerok_event_handler(event: EventTypes, handler: callable, index: int 
     :type index: `int` or `None`
     """
     global _playerok_event_handlers
-    _playerok_event_handlers[event].insert(index, handler)
+    _insert_handler(_playerok_event_handlers.setdefault(event, []), handler, index)
 
 
 def register_playerok_event_handlers(handlers: dict[EventTypes, list[callable]]):
@@ -163,7 +177,7 @@ def register_playerok_event_handlers(handlers: dict[EventTypes, list[callable]])
     for event_type, funcs in handlers.items():
         if event_type not in _playerok_event_handlers:
             _playerok_event_handlers[event_type] = []
-        _playerok_event_handlers[event_type].extend(funcs)
+        _playerok_event_handlers[event_type].extend(f for f in funcs if f not in _playerok_event_handlers[event_type])
 
 
 def remove_playerok_event_handlers(handlers: dict[EventTypes, list[callable]]):
@@ -205,7 +219,8 @@ async def call_bot_event(event: str, args: list = [], func = None):
         try:
             await handler(*args)
         except Exception as e:
-            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке хендлера «{handler.__module__}.{handler.__qualname__}» для ивента бота «{event}»: {Fore.WHITE}{e}")
+            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке хендлера «{handler_name(handler)}» для ивента бота «{event}»: {Fore.WHITE}{e}")
+            logger.debug(traceback.format_exc())
             module = bootreport.module_of(handler)
             if module:
                 bootreport.add_error(module, "start", traceback.format_exc())
@@ -228,10 +243,10 @@ async def catch_up_init_events(handlers: dict):
                 elif loop.is_running():
                     await asyncio.wait_for(coro, INIT_HOOK_TIMEOUT)
                 else:
-                    # ON_INIT при запуске идёт в своём asyncio.run — так и догоняем, чтобы не занять луп ТГ-бота
+                    # главный луп ещё не крутится (модуль включили посреди запуска) — гоняем в своём, чтобы не занять луп ТГ-бота
                     await asyncio.wait_for(asyncio.to_thread(asyncio.run, coro), INIT_HOOK_TIMEOUT)
             except asyncio.TimeoutError:
-                logger.error(f"{Fore.LIGHTRED_EX}Хук «{handler.__module__}.{handler.__qualname__}» для ивента «{event}» не завершился за {INIT_HOOK_TIMEOUT} сек")
+                logger.error(f"{Fore.LIGHTRED_EX}Хук «{handler_name(handler)}» для ивента «{event}» не завершился за {INIT_HOOK_TIMEOUT} сек")
 
 
 def _modules_playerok_handlers() -> set:
@@ -269,7 +284,8 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
         try:
             await handler(*args)
         except Exception as e:
-            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке хендлера «{handler.__module__}.{handler.__qualname__}» для ивента Playerok «{event.name}»: {Fore.WHITE}{e}")
+            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке хендлера «{handler_name(handler)}» для ивента Playerok «{event.name}»: {Fore.WHITE}{e}")
+            logger.debug(traceback.format_exc())
 
 _playerok_routers: list = []
 _playerok_dispatcher = None

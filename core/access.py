@@ -1,6 +1,7 @@
 import os
 import time
 import secrets
+import threading
 
 from settings import Settings as sett
 from data import Data as data, SYSTEM_DATA, OWNER_LINK
@@ -422,16 +423,19 @@ def get_owner_link(bot_username: str) -> str:
     return f"https://t.me/{bot_username}?start={OWNER_PREFIX}{get_owner_code()}"
 
 
+_claim_lock = threading.Lock()
+
+
 def claim_owner(user_id: int, code: str) -> bool:
-    if get_signed_users():
-        return False
     # код одноразовый: двое с одной ссылкой одновременно владельцами не станут
-    with data.edit("owner_link", SYSTEM_DATA) as link:
-        if not link.get("code") or not secrets.compare_digest(link["code"].encode(), (code or "").encode()):
+    with _claim_lock:
+        if get_signed_users():
             return False
-        link.clear()
-    add_signed_user(user_id)
-    return True
+        link = data.get("owner_link", SYSTEM_DATA) or {}
+        if not link.get("code") or not secrets.compare_digest(str(link["code"]).encode(), (code or "").encode()):
+            return False
+        add_signed_user(user_id) # код гасит он, уже после записи владельца: не записался — ссылка работает дальше
+        return True
 
 
 def is_legacy_password_login() -> bool:
@@ -460,10 +464,14 @@ def _drop_expired(requests: dict):
         del requests[key]
 
 
-def remember_request(user_id: int, username: str | None, name: str | None):
+def remember_request(user_id: int, username: str | None, name: str | None) -> bool:
+    # проверка кулдауна и запись — одним edit: два /start подряд не разошлют владельцам два запроса
     with data.edit("access_requests", SYSTEM_DATA) as requests:
         _drop_expired(requests)
+        if str(user_id) in requests:
+            return False
         requests[str(user_id)] = {"time": time.time(), "username": username, "name": name}
+        return True
 
 
 def forget_request(user_id: int):

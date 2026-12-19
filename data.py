@@ -116,6 +116,13 @@ class Data:
         return store.get(file.path, file.default)
 
     @staticmethod
+    def text(name: str, data: list[DataFile] = DATA) -> str | None:
+        file = _find(name, data)
+        if file is None:
+            return None
+        return store.text(file.path, file.default) # тот же объект строки, пока файл не менялся
+
+    @staticmethod
     def set(name: str, new: list | dict, data: list[DataFile] = DATA) -> bool:
         file = _find(name, data)
         if file is None:

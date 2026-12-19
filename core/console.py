@@ -1,8 +1,11 @@
 import io
 import re
 import sys
+import queue
+import atexit
 import logging
 import threading
+import traceback
 from datetime import datetime
 
 from rich import box
@@ -39,6 +42,74 @@ _last_date = None
 _notices: dict[str, dict] = {}
 _notices_lock = threading.Lock()
 _prompt: str | None = None # подпись строки ввода, которая сейчас висит внизу консоли
+_jobs: queue.SimpleQueue | None = None
+_restore_modes: list = []
+WRITER_NAME = "console"
+FLUSH_TIMEOUT = 3
+
+
+def start_writer():
+    # в консоль пишет свой поток: медленный терминал или выделение мышью в Windows больше не стопорят потоки бота
+    global _jobs
+    if _jobs is None:
+        _jobs = queue.SimpleQueue()
+        threading.Thread(target=_write_jobs, args=(_jobs,), name=WRITER_NAME, daemon=True).start()
+
+
+def _write_jobs(jobs: queue.SimpleQueue):
+    while True:
+        job = jobs.get()
+        try:
+            with _lock:
+                job()
+        except Exception:
+            traceback.print_exc()
+
+
+def _output(job):
+    if _jobs is None or threading.current_thread().name == WRITER_NAME:
+        with _lock:
+            job()
+    else:
+        _jobs.put(job)
+
+
+def flush_console(timeout: float = FLUSH_TIMEOUT):
+    # дождаться, пока очередь допишется: перед выходом, перезапуском и print мимо консоли
+    if _jobs is None or threading.current_thread().name == WRITER_NAME:
+        return
+    done = threading.Event()
+    _jobs.put(done.set)
+    done.wait(timeout)
+
+
+def disable_quick_edit():
+    # QuickEdit в консоли Windows: клик мышью начинает выделение и ставит вывод на паузу, пока не нажмут Esc
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetStdHandle.restype = ctypes.c_void_p
+        kernel32.GetConsoleMode.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
+        kernel32.SetConsoleMode.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        handle = kernel32.GetStdHandle(-10) # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return # вывод не в консоль (служба, перенаправление)
+        new_mode = (mode.value & ~0x0040) | 0x0080 # без ENABLE_QUICK_EDIT_MODE; ENABLE_EXTENDED_FLAGS — иначе флаг не применится
+        if new_mode != mode.value and kernel32.SetConsoleMode(handle, new_mode):
+            _restore_modes.append(lambda: kernel32.SetConsoleMode(handle, mode.value))
+            atexit.register(restore_console_mode) # окно cmd, из которого запускали, вернётся как было
+    except Exception:
+        pass
+
+
+def restore_console_mode():
+    # и перед os._exit при перезапуске: atexit там не срабатывает, а новый процесс увидит уже выключенный QuickEdit
+    while _restore_modes:
+        try: _restore_modes.pop()()
+        except Exception: pass
 
 
 def get_console() -> Console:
@@ -129,17 +200,26 @@ class ConsoleHandler(logging.Handler):
                 return
 
             source, message = _source(record, message)
-            with _lock: # одна запись — один неразрывный блок, даже если логируют сразу из нескольких потоков
-                console = get_console()
-                _erase_prompt(console)
-                _print_date(record.created)
-                if not empty and ANSI_RE.sub("", message).strip():
-                    console.print(_line(record, source, message))
-                if renderable is not None:
-                    console.print(renderable)
-                _draw_prompt(console)
+
+            def write(): # одна запись — один неразрывный блок, даже если логируют сразу из нескольких потоков
+                try:
+                    console = get_console()
+                    _erase_prompt(console)
+                    _print_date(record.created)
+                    if not empty and ANSI_RE.sub("", message).strip():
+                        console.print(_line(record, source, message))
+                    if renderable is not None:
+                        console.print(renderable)
+                    _draw_prompt(console)
+                except Exception:
+                    self.handleError(record)
+
+            _output(write)
         except Exception:
             self.handleError(record)
+
+    def flush(self):
+        flush_console() # logging.shutdown зовёт перед выходом — очередь дописывается, а не теряется
 
 
 def render_plain(renderable, width: int = PLAIN_WIDTH) -> str:
@@ -212,20 +292,27 @@ def make_table(title, columns: list, rows: list[list], color: str = "bright_blue
 def print_line(text: str, level: int = logging.INFO):
     # строка в стиле лога, но мимо логгера — для консольной настройки, где логгер ещё не настроен
     record = logging.LogRecord("universal", level, "", 0, text, None, None)
-    with _lock:
+
+    def write():
         console = get_console()
         _erase_prompt(console)
         _print_date(record.created)
         console.print(_line(record, Text(""), text))
         _draw_prompt(console)
 
+    _output(write)
+
 
 def print_panel(title, body, color: str = "yellow", width: int = None):
-    with _lock:
+    panel = make_panel(title, body, color, width)
+
+    def write():
         console = get_console()
         _erase_prompt(console)
-        console.print(make_panel(title, body, color, width))
+        console.print(panel)
         _draw_prompt(console)
+
+    _output(write)
 
 
 def _erase_prompt(console: Console):
@@ -252,20 +339,24 @@ def _draw_prompt(console: Console):
 
 def show_prompt(label: str = "ввод"):
     # пока приглашение висит, всё, что печатается в консоль, встаёт над ним, а оно перерисовывается снизу
-    global _prompt
-    with _lock:
+    def write():
+        global _prompt
         if _prompt is None:
             _prompt = label
             _draw_prompt(get_console())
 
+    _output(write)
+
 
 def hide_prompt(erase: bool = True):
     # erase=False — когда юзер уже нажал Enter и курсор сам ушёл на новую строку
-    global _prompt
-    with _lock:
+    def write():
+        global _prompt
         if erase:
             _erase_prompt(get_console())
         _prompt = None
+
+    _output(write)
 
 
 def log_panel(logger: logging.Logger, title, rows=None, message: str = "", level: int = logging.INFO,

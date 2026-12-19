@@ -436,7 +436,22 @@ def _prepare_json(file: SettingsFile | DataFile, raw: bytes, keep_secrets: bool)
     # файлы данных мержить не с чем — у них нет шаблона, кладём как есть
     if isinstance(new, dict) and not _is_data(file):
         new = restore_config(new, file.default)
+    if _is_data(file):
+        _check_data(file, new)
     return new
+
+
+def _check_data(file: DataFile, new: dict | list):
+    # поля записей не сверяю (у старых версий бота они могли быть другими), но мусор вместо записей ломал циклы бота
+    if file.name == "cached_orders":
+        if not all(isinstance(order, dict) for order in new.values()):
+            raise Exception("каждый заказ должен быть объектом")
+    elif file.name == "initialized_users":
+        if not all(isinstance(user, (str, int)) for user in new):
+            raise Exception("в списке должны быть только ID пользователей")
+    elif file.name == "saved_items":
+        if not all(isinstance(item, dict) and item.get("id") for item in new):
+            raise Exception("в списке должны быть только товары")
 
 
 def import_file(path: str, keep_secrets: bool = True) -> tuple[list[str], list[tuple[str, str]], str | None]:

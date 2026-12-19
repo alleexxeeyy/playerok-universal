@@ -39,16 +39,7 @@ def escape_html(text: str) -> str:
 
 
 def parse_date(date_str: str) -> datetime | None:
-    formats = [
-        "%d.%m.%Y",
-        "%d.%m.%y",
-        "%-d.%-m.%Y",
-        "%-d.%-m.%y",
-        "%-d.%m.%Y",
-        "%-d.%m.%y",
-        "%d.%-m.%Y",
-        "%d.%-m.%y",
-    ]
+    formats = ["%d.%m.%Y", "%d.%m.%y"] # strptime и так принимает 1.2.2025 — %-d он не понимает
     for fmt in formats:
         try:
             return datetime.strptime(date_str, fmt)
@@ -943,7 +934,7 @@ def print_owner_link(bot_username: str):
     if get_signed_users():
         return
 
-    from core.console import print_panel
+    from core.console import print_panel, flush_console
 
     link = get_owner_link(bot_username)
     body = (
@@ -954,6 +945,7 @@ def print_owner_link(bot_username: str):
         body += f"\n{Fore.LIGHTBLACK_EX}Или войдите в бота со своим старым паролем — сработает один раз."
     # печатаем мимо логгера: latest.log пересылают разработчику, а по ссылке можно стать владельцем
     print_panel(f"{Fore.CYAN}🔗 Откройте Telegram бота", body, color="bright_cyan", width=80)
+    flush_console() # консоль пишет свой поток — иначе ссылка встала бы над рамкой
     print(f"\n  {Fore.LIGHTWHITE_EX}{link}{Fore.RESET}\n") # вне рамки: перенос внутри неё ломает копирование ссылки
 
 
@@ -970,8 +962,18 @@ class FutureTimeout(Exception):
     pass
 
 
+_hung_thread: Thread | None = None
+
+
 def _run_with_timeout(func, timeout: float):
     # daemon-поток, а не ThreadPoolExecutor: зависший запрос не должен держать выход из бота по Ctrl+C
+    global _hung_thread
+    deadline = time.monotonic() + timeout
+    hung = _hung_thread # прошлый вызов ещё висит и держит шлюз запросов — новый ждал бы его же, поэтому не плодим потоки
+    if hung is not None:
+        hung.join(timeout)
+        if hung.is_alive():
+            raise FutureTimeout()
     result = {}
 
     def target():
@@ -982,8 +984,9 @@ def _run_with_timeout(func, timeout: float):
 
     thread = Thread(target=target, daemon=True)
     thread.start()
-    thread.join(timeout)
+    thread.join(max(deadline - time.monotonic(), 1))
     if thread.is_alive():
+        _hung_thread = thread
         raise FutureTimeout()
     if "error" in result:
         raise result["error"]
@@ -1044,18 +1047,33 @@ def diagnose_playerok() -> dict | None:
     return None
 
 
+def _order_date(order) -> datetime | None:
+    try: moment = datetime.fromisoformat(str(order["date"]))
+    except (KeyError, TypeError, ValueError): return None
+    return moment if moment.tzinfo else pytz.timezone("Europe/Moscow").localize(moment)
+
+
 def get_stats():
-    cached_orders = data.get("cached_orders")
+    cached_orders = data.get("cached_orders") or {}
 
     now = datetime.now(pytz.timezone("Europe/Moscow"))
     day_ago = now - timedelta(days=1)
     week_ago = now - timedelta(days=7)
     month_ago = now - timedelta(days=30)
 
-    day_orders = [o for o in cached_orders.values() if datetime.fromisoformat(o["date"]) >= day_ago]
-    week_orders = [o for o in cached_orders.values() if datetime.fromisoformat(o["date"]) >= week_ago]
-    month_orders = [o for o in cached_orders.values() if datetime.fromisoformat(o["date"]) >= month_ago]
-    all_orders = list(cached_orders.values())
+    orders = []
+    for o in cached_orders.values():
+        date = _order_date(o) if isinstance(o, dict) else None
+        if date is None or not isinstance(o.get("status"), str):
+            continue # битая запись (ручная правка, импорт) не роняет всю статистику
+        if not isinstance(o.get("price"), (int, float)):
+            o = {**o, "price": 0}
+        orders.append((date, o))
+
+    day_orders = [o for date, o in orders if date >= day_ago]
+    week_orders = [o for date, o in orders if date >= week_ago]
+    month_orders = [o for date, o in orders if date >= month_ago]
+    all_orders = [o for _, o in orders]
 
     day_active = [o for o in day_orders if not o["status"].startswith("CONFIRMED") and not o["status"].startswith("ROLLED_BACK")]
     week_active = [o for o in week_orders if not o["status"].startswith("CONFIRMED") and not o["status"].startswith("ROLLED_BACK")]
@@ -1077,10 +1095,10 @@ def get_stats():
     month_profit = round(sum(o["price"] for o in month_orders if o["status"].startswith("CONFIRMED")), 2)
     all_profit = round(sum(o["price"] for o in all_orders if o["status"].startswith("CONFIRMED")), 2)
 
-    day_best = Counter(o["item_name"] for o in day_orders).most_common(1)[0][0] if day_orders else "-"
-    week_best = Counter(o["item_name"] for o in week_orders).most_common(1)[0][0] if day_orders else "-"
-    month_best = Counter(o["item_name"] for o in month_orders).most_common(1)[0][0] if day_orders else "-"
-    all_best = Counter(o["item_name"] for o in all_orders).most_common(1)[0][0] if day_orders else "-"
+    day_best = Counter(o.get("item_name") or "-" for o in day_orders).most_common(1)[0][0] if day_orders else "-"
+    week_best = Counter(o.get("item_name") or "-" for o in week_orders).most_common(1)[0][0] if week_orders else "-"
+    month_best = Counter(o.get("item_name") or "-" for o in month_orders).most_common(1)[0][0] if month_orders else "-"
+    all_best = Counter(o.get("item_name") or "-" for o in all_orders).most_common(1)[0][0] if all_orders else "-"
 
     return {
         "day": {

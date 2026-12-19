@@ -10,17 +10,24 @@ from core.text import esc
 from .. import callback_datas as calls
 
 
+def chat_title(chat: Chat | None) -> str:
+    from plbot.playerokbot import get_playerok_bot as plbot
+    acc = getattr(plbot(), "account", None)
+    chat_type = getattr(chat, "type", None)
+    if chat_type == ChatTypes.PM:
+        user = next((u for u in chat.users or [] if acc is None or u.id != acc.id), None)
+        return f"👤 {esc(user.username)}" if user else "👤 Чат"
+    if chat_type == ChatTypes.NOTIFICATIONS:
+        return "🔔 Уведомления"
+    if chat_type == ChatTypes.SUPPORT:
+        return "🛡️ Поддержка"
+    return "Чат"
+
+
 def chat_text(chat: Chat, msgs: list[ChatMessage]):
     from plbot.playerokbot import get_playerok_bot as plbot
     acc = plbot().account
-    
-    if chat.type == ChatTypes.PM:
-        user = next((u for u in chat.users if u.id != acc.id), None) if chat.users else None
-        chat_name = f"👤 {esc(user.username)}"
-    elif chat.type == ChatTypes.NOTIFICATIONS:
-        chat_name = "🔔 Уведомления"
-    elif chat.type == ChatTypes.SUPPORT:
-        chat_name = "🛡️ Поддержка"
+    chat_name = chat_title(chat)
 
     msgs_frmtd = ""
     for msg in msgs:
@@ -107,19 +114,8 @@ def chat_kb(chat: Chat, last_page=0):
 def chat_float_text(chat: Chat | None, placeholder=None):
     if placeholder is None: # chat_float_text(ошибка) — чат ещё не загрузили
         chat, placeholder = None, chat
-    from plbot.playerokbot import get_playerok_bot as plbot
-    acc = getattr(plbot(), "account", None)
+    chat_name = chat_title(chat)
 
-    chat_name = "Чат"
-    chat_type = getattr(chat, "type", None)
-    if chat_type == ChatTypes.PM:
-        user = next((u for u in chat.users if acc is None or u.id != acc.id), None) if chat.users else None
-        chat_name = f"👤 {esc(user.username)}" if user else "👤 Чат"
-    elif chat_type == ChatTypes.NOTIFICATIONS:
-        chat_name = "🔔 Уведомления"
-    elif chat_type == ChatTypes.SUPPORT:
-        chat_name = "🛡️ Поддержка"
-        
     txt = textwrap.dedent(f"""
         <b>💬 {chat_name}</b>
         \n{placeholder}

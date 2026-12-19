@@ -2,6 +2,7 @@ from aiogram import F, Router
 from html import escape
 from aiogram.types import CallbackQuery, FSInputFile, BufferedInputFile
 from aiogram.fsm.context import FSMContext
+from aiogram.exceptions import TelegramAPIError
 from pathlib import Path
 from collections import deque
 
@@ -15,7 +16,8 @@ from playerokapi.enums import (
     ItemStatuses,
     TransactionStatuses, 
     TransactionOperations, 
-    TransactionProviderIds
+    TransactionProviderIds,
+    MessageTemplateTypes
 )
 from settings import Settings as sett
 from core.blacklist import get_blacklist_entry, add_to_blacklist, remove_from_blacklist
@@ -42,7 +44,12 @@ router = Router()
 
 @router.callback_query(F.data == "destroy")
 async def callback_destroy(callback: CallbackQuery, state: FSMContext):
-    await callback.message.delete()
+    try:
+        await callback.bot.delete_message(callback.message.chat.id, callback.message.message_id)
+    except TelegramAPIError: # старше 48 часов Telegram удалить не даёт — хотя бы убираем кнопки
+        try: await callback.bot.edit_message_reply_markup(chat_id=callback.message.chat.id, message_id=callback.message.message_id, reply_markup=None)
+        except TelegramAPIError: pass
+    await answer_callback(callback.bot, callback)
     if (await state.get_data()).get("accent_message_id") == callback.message.message_id:
         await state.update_data(accent_message_id=None) # закрыли актуальное меню — остальные не должны стать «устаревшими»
 
@@ -83,7 +90,8 @@ async def callback_delete_signed_user(callback: CallbackQuery, callback_data: ca
             state=state,
             message=callback.message,
             text=templ.signed_users_float_text(e),
-            reply_markup=templ.back_kb(calls.SignedUsersPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.SignedUsersPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -192,10 +200,6 @@ async def callback_delete_included_restore_item(callback: CallbackQuery, callbac
         last_page = data.get("last_page", 0)
         
         index = callback_data.index
-        if index is None:
-            return await callback_included_restore_items_pagination(
-                callback, calls.IncludedRestoreItemsPagination(page=last_page), state
-            )
         
         with sett.edit("auto_restore_items") as auto_restore_items:
             removed = pop_checked(auto_restore_items["included"], index, callback_data.h)
@@ -209,7 +213,8 @@ async def callback_delete_included_restore_item(callback: CallbackQuery, callbac
             state=state,
             message=callback.message,
             text=templ.restore_included_float_text(e),
-            reply_markup=templ.back_kb(calls.IncludedRestoreItemsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.IncludedRestoreItemsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -222,10 +227,6 @@ async def callback_delete_excluded_restore_item(callback: CallbackQuery, callbac
         last_page = data.get("last_page", 0)
         
         index = callback_data.index
-        if index is None:
-            return await callback_excluded_restore_items_pagination(
-                callback, calls.ExcludedRestoreItemsPagination(page=last_page), state
-            )
         
         with sett.edit("auto_restore_items") as auto_restore_items:
             removed = pop_checked(auto_restore_items["excluded"], index, callback_data.h)
@@ -239,7 +240,8 @@ async def callback_delete_excluded_restore_item(callback: CallbackQuery, callbac
             state=state,
             message=callback.message,
             text=templ.restore_excluded_float_text(e),
-            reply_markup=templ.back_kb(calls.ExcludedRestoreItemsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.ExcludedRestoreItemsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -252,10 +254,6 @@ async def callback_delete_included_complete_deal(callback: CallbackQuery, callba
         last_page = data.get("last_page", 0)
         
         index = callback_data.index
-        if index is None:
-            return await callback_included_complete_deals_pagination(
-                callback, calls.IncludedCompleteDealsPagination(page=last_page), state
-            )
         
         with sett.edit("auto_complete_deals") as auto_complete_deals:
             removed = pop_checked(auto_complete_deals["included"], index, callback_data.h)
@@ -269,7 +267,8 @@ async def callback_delete_included_complete_deal(callback: CallbackQuery, callba
             state=state,
             message=callback.message,
             text=templ.complete_included_float_text(e),
-            reply_markup=templ.back_kb(calls.IncludedCompleteDealsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.IncludedCompleteDealsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -282,10 +281,6 @@ async def callback_delete_excluded_complete_deal(callback: CallbackQuery, callba
         last_page = data.get("last_page", 0)
         
         index = callback_data.index
-        if index is None:
-            return await callback_excluded_complete_deals_pagination(
-                callback, calls.ExcludedCompleteDealsPagination(page=last_page), state
-            )
 
         with sett.edit("auto_complete_deals") as auto_complete_deals:
             removed = pop_checked(auto_complete_deals["excluded"], index, callback_data.h)
@@ -299,7 +294,8 @@ async def callback_delete_excluded_complete_deal(callback: CallbackQuery, callba
             state=state,
             message=callback.message,
             text=templ.complete_excluded_float_text(e),
-            reply_markup=templ.back_kb(calls.ExcludedCompleteDealsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.ExcludedCompleteDealsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -312,10 +308,6 @@ async def callback_delete_included_bump_item(callback: CallbackQuery, callback_d
         last_page = data.get("last_page", 0)
         
         index = callback_data.index
-        if index is None:
-            return await callback_included_bump_items_pagination(
-                callback, calls.IncludedBumpItemsPagination(page=last_page), state
-            )
         
         with sett.edit("auto_bump_items") as auto_bump_items:
             removed = pop_checked(auto_bump_items["included"], index, callback_data.h)
@@ -329,7 +321,8 @@ async def callback_delete_included_bump_item(callback: CallbackQuery, callback_d
             state=state,
             message=callback.message,
             text=templ.bump_included_float_text(e),
-            reply_markup=templ.back_kb(calls.IncludedBumpItemsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.IncludedBumpItemsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -342,10 +335,6 @@ async def callback_delete_excluded_bump_item(callback: CallbackQuery, callback_d
         last_page = data.get("last_page", 0)
         
         index = callback_data.index
-        if index is None:
-            return await callback_excluded_bump_items_pagination(
-                callback, calls.ExcludedBumpItemsPagination(page=last_page), state
-            )
         
         with sett.edit("auto_bump_items") as auto_bump_items:
             removed = pop_checked(auto_bump_items["excluded"], index, callback_data.h)
@@ -359,7 +348,8 @@ async def callback_delete_excluded_bump_item(callback: CallbackQuery, callback_d
             state=state,
             message=callback.message,
             text=templ.bump_excluded_float_text(e),
-            reply_markup=templ.back_kb(calls.ExcludedBumpItemsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.ExcludedBumpItemsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -435,6 +425,23 @@ async def callback_remember_chat_id(callback: CallbackQuery, callback_data: call
             )
 
 
+async def _start_fast_problem(callback: CallbackQuery, state: FSMContext, deal_id: str):
+    # жалоба — отдельным сообщением под уведомлением: категория → описание → подтверждение
+    mess = callback.message
+    try:
+        mess = await throw_float_message(state, callback.message, "⌛", callback=callback, reply_to=callback.message.message_id) or mess
+        await state.update_data(mt_id=None, problem_desc=None) # от прошлой жалобы ничего не тянем
+        deal = await pl_call(pl_account().get_deal, deal_id)
+        if deal.has_problem:
+            raise Exception("❌ По этой сделке уже открыта проблема")
+        finished = deal.status in (ItemDealStatuses.CONFIRMED, ItemDealStatuses.CONFIRMED_AUTOMATICALLY, ItemDealStatuses.ROLLED_BACK)
+        mt_type = MessageTemplateTypes.FINISHED_DEAL_PROBLEM if finished else MessageTemplateTypes.ACTIVE_DEAL_PROBLEM
+        await state.update_data(deal_id=deal_id, message_template_type=mt_type.value)
+        await render_fast_sel_message_template(mess, state, 0)
+    except Exception as e:
+        await throw_float_message(state=state, message=mess, text=templ.do_action_text(e), reply_markup=templ.destroy_kb())
+
+
 @router.callback_query(calls.RememberDealId.filter())
 async def callback_remember_deal_id(callback: CallbackQuery, callback_data: calls.RememberDealId, state: FSMContext):
     await state.set_state(None)
@@ -444,6 +451,9 @@ async def callback_remember_deal_id(callback: CallbackQuery, callback_data: call
     
     await state.update_data(deal_id=deal_id)
     
+    if do == "problem":
+        return await _start_fast_problem(callback, state, deal_id)
+
     st = {"refund": "ROLLED_BACK", "complete": "SENT"}.get(do)
     if st is None:
         return await answer_callback(callback.bot, callback)
@@ -483,7 +493,8 @@ async def callback_select_sbp_bank(callback: CallbackQuery, callback_data: calls
         state=state,
         message=callback.message,
         text=templ.withdrawal_sbp_float_text(f"📲 Введите <b>номер телефона</b>, на который нужно будет совершать вывод:"),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
+        callback=callback
     )
 
 
@@ -536,10 +547,6 @@ async def callback_delete_fast_reply(callback: CallbackQuery, callback_data: cal
         last_page = data.get("last_page", 0)
         
         index = callback_data.index
-        if index is None:
-            return await callback_fast_replies_pagination(
-                callback, calls.FastRepliesPagination(page=last_page), state
-            )
         
         with sett.edit("fast_replies") as fast_replies:
             removed = pop_checked(fast_replies, index, callback_data.h)
@@ -553,7 +560,8 @@ async def callback_delete_fast_reply(callback: CallbackQuery, callback_data: cal
             state=state,
             message=callback.message,
             text=templ.fast_replies_float_text(e),
-            reply_markup=templ.back_kb(calls.FastRepliesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.FastRepliesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -687,7 +695,8 @@ async def callback_bump_items(callback: CallbackQuery, state: FSMContext):
             state=state,
             message=callback.message,
             text=templ.bump_float_text(f"⬆️ Идёт <b>поднятие товаров</b>, ожидайте (см. консоль)..."),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+            reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+            callback=callback
         )
 
         from plbot.playerokbot import get_playerok_bot as plbot
@@ -698,21 +707,24 @@ async def callback_bump_items(callback: CallbackQuery, state: FSMContext):
                 state=state,
                 message=callback.message,
                 text=templ.bump_float_text(f"✅ Успешно поднято <b>{cnt}/{total} товаров</b>"),
-                reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+                reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+                callback=callback
             )
         else:
             await throw_float_message(
                 state=state,
                 message=callback.message,
                 text=templ.bump_float_text(f"❌ Не удалось <b>поднять товары</b>: <blockquote>{esc(error)}</blockquote>"),
-                reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+                reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+                callback=callback
             )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.bump_float_text(e),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+            reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+            callback=callback
         )
     finally:
         release(("bump_items",))
@@ -729,7 +741,8 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
             state=state,
             message=callback.message,
             text=templ.withdrawal_float_text(f"💸 Создаю <b>транзакцию на вывод средств</b>, ожидайте (см. консоль)..."),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
+            reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
+            callback=callback
         )
 
         from plbot.playerokbot import get_playerok_bot as plbot
@@ -740,21 +753,24 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
                 state=state,
                 message=callback.message,
                 text=templ.withdrawal_float_text(f"✅ Успешно создана <b>транзакция на вывод {bal}₽</b>"),
-                reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
+                reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
+                callback=callback
             )
         else:
             await throw_float_message(
                 state=state,
                 message=callback.message,
                 text=templ.withdrawal_float_text(f"❌ Не удалось <b>создать транзакцию на вывод</b>: <blockquote>{esc(error)}</blockquote>"),
-                reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
+                reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
+                callback=callback
             )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.withdrawal_float_text(e),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
+            reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
+            callback=callback
         )
     finally:
         release(("withdrawal",))
@@ -844,14 +860,16 @@ async def callback_add_new_custom_command(callback: CallbackQuery, state: FSMCon
             state=state,
             message=callback.message,
             text=templ.new_comm_float_text(f"✅ <b>Команда</b> <code>{esc(command)}</code> была успешно добавлена"),
-            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.new_comm_float_text(e),
-            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -875,15 +893,17 @@ async def callback_confirm_deleting_custom_command(callback: CallbackQuery, stat
             text=templ.comm_page_float_text(f"🗑️ Подтвердите <b>удаление команды</b> <code>{esc(command)}</code>:"),
             reply_markup=templ.confirm_kb(
                 confirm_cb="delete_custom_command", 
-                cancel_cb=calls.CustomCommandPage(command=command).pack()
-            )
+                cancel_cb=templ.command_page_cb(command)
+            ),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.comm_page_float_text(e),
-            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -909,14 +929,16 @@ async def callback_delete_custom_command(callback: CallbackQuery, state: FSMCont
             state=state,
             message=callback.message,
             text=templ.comm_page_float_text(f"✅ <b>Команда</b> <code>{esc(command)}</code> была удалена"),
-            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.comm_page_float_text(e),
-            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -964,14 +986,16 @@ async def callback_add_new_auto_delivery(callback: CallbackQuery, state: FSMCont
             state=state,
             message=callback.message,
             text=templ.new_deliv_float_text(f"✅ <b>Авто-выдача</b> была успешно добавлена"),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.new_deliv_float_text(e),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -998,14 +1022,16 @@ async def callback_confirm_deleting_auto_delivery(callback: CallbackQuery, state
             reply_markup=templ.confirm_kb(
                 confirm_cb="delete_auto_delivery", 
                 cancel_cb=calls.AutoDeliveryPage(index=index).pack()
-            )
+            ),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.deliv_page_float_text(e),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1038,14 +1064,16 @@ async def callback_delete_auto_delivery(callback: CallbackQuery, state: FSMConte
             state=state,
             message=callback.message,
             text=templ.deliv_page_float_text("✅ <b>Авто-выдача</b> была удалена"),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.deliv_page_float_text(e),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1076,7 +1104,8 @@ async def callback_delete_deliv_good(callback: CallbackQuery, callback_data: cal
             state=state,
             message=callback.message,
             text=templ.deliv_goods_float_text(e),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1114,14 +1143,16 @@ async def callback_add_new_data_replacement(callback: CallbackQuery, state: FSMC
             state=state,
             message=callback.message,
             text=templ.new_data_replacement_float_text(f"✅ <b>Замена данных</b> была успешно добавлена"),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.new_data_replacement_float_text(e),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1148,14 +1179,16 @@ async def callback_confirm_deleting_data_replacement(callback: CallbackQuery, st
             reply_markup=templ.confirm_kb(
                 confirm_cb="delete_data_replacement",
                 cancel_cb=calls.DataReplacementPage(index=index).pack()
-            )
+            ),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.data_replacement_float_text(e),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1187,14 +1220,16 @@ async def callback_delete_data_replacement(callback: CallbackQuery, state: FSMCo
             state=state,
             message=callback.message,
             text=templ.data_replacement_float_text("✅ <b>Замена данных</b> была удалена"),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.data_replacement_float_text(e),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1226,7 +1261,8 @@ async def callback_delete_data_replacement_value(callback: CallbackQuery, callba
             state=state,
             message=callback.message,
             text=templ.data_replacement_values_float_text(e),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1243,7 +1279,8 @@ async def callback_send_module_file(callback: CallbackQuery, state: FSMContext):
             "🗂 Отправьте <b>архив</b> с модулем/модулями (zip, rar) "
             "или одиночный файл модуля (<b>.py</b>):"
         ),
-        reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -1265,7 +1302,8 @@ async def callback_module_import_action(callback: CallbackQuery, state: FSMConte
             state=state,
             message=callback.message,
             text=templ.modules_float_text("❌ Сессия импорта истекла — повторите импорт заново."),
-            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack()),
+            callback=callback
         )
         await callback.answer()
         return
@@ -1288,7 +1326,8 @@ async def callback_module_import_action(callback: CallbackQuery, state: FSMConte
             state=state,
             message=callback.message,
             text=templ.modules_float_text("❌ Сессия импорта истекла — повторите импорт заново."),
-            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack()),
+            callback=callback
         )
         clear_module_import_dir(user_id)
         await callback.answer()
@@ -1406,7 +1445,7 @@ async def callback_reload_module(callback: CallbackQuery, state: FSMContext):
         
         if not uuid:
             return await callback_modules_pagination(
-                callback, calls.ModulePage(page=last_page), state
+                callback, calls.ModulesPagination(page=last_page), state
             )
         
         from core.modules import reload_module
@@ -1420,7 +1459,8 @@ async def callback_reload_module(callback: CallbackQuery, state: FSMContext):
             state=state, 
             message=callback.message, 
             text=templ.module_page_float_text(e), 
-            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -1431,46 +1471,54 @@ async def callback_select_logs_file_lines(callback: CallbackQuery, state: FSMCon
         state=state,
         message=callback.message,
         text=templ.logs_float_text("Выберите объём файла:"),
-        reply_markup=templ.logs_file_lines_kb()
+        reply_markup=templ.logs_file_lines_kb(),
+        callback=callback
     )
+
+
+LOG_SEND_LIMIT = 45 * 1024 * 1024 # ботам Telegram принимает файлы до 50 МБ
+
+
+def _read_log(path: str, lines: int) -> bytes:
+    if lines > 0:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return "".join(deque(f, lines)).encode("utf-8")
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        if size > LOG_SEND_LIMIT: # весь лог не влезет — отдаём хвост с целой строки
+            f.seek(size - LOG_SEND_LIMIT)
+            f.readline()
+        return f.read()
 
 
 @router.callback_query(calls.SendLogsFile.filter())
 async def callback_send_logs_file(callback: CallbackQuery, callback_data: calls.SendLogsFile, state: FSMContext):
     await state.set_state(None)
-    
-    lines = callback_data.lines
 
-    src_dir = Path(__file__).resolve().parents[2]
-    logs_file = os.path.join(src_dir, "logs", "latest.log")
-    log_file = os.path.join(src_dir, "logs", "logs.log")
-
+    logs_file = os.path.join(Path(__file__).resolve().parents[2], "logs", "latest.log")
     try:
-        if lines > 0:
-            with open(logs_file, 'r', encoding='utf-8') as f:
-                last_lines = deque(f, lines)
-            with open(log_file, 'w', encoding='utf-8') as f:
-                f.writelines(last_lines)
-        else:
-            shutil.copy(logs_file, log_file)
+        # из памяти и в отдельном потоке: большой лог не останавливает бота, два нажатия не делят один временный файл
+        data = await asyncio.to_thread(_read_log, logs_file, callback_data.lines)
+    except FileNotFoundError:
+        return await notify(callback, "📭 Файла логов пока нет", alert=True)
+    except Exception as e:
+        return await notify(callback, f"❌ Не удалось прочитать логи: {e}", alert=True)
+    if not data:
+        return await notify(callback, "📭 Лог пока пустой", alert=True)
 
-        await callback.message.answer_document(
-            document=FSInputFile(log_file),
-            reply_markup=templ.destroy_kb()
-        )
-        await answer_callback(callback.bot, callback)
+    await callback.message.answer_document(
+        document=BufferedInputFile(data, filename="logs.log"),
+        reply_markup=templ.destroy_kb()
+    )
+    await answer_callback(callback.bot, callback)
 
-        await throw_float_message(
-            state=state,
-            message=callback.message,
-            text=templ.logs_text(),
-            reply_markup=templ.logs_kb()
-        )
-    finally:
-        try:
-            os.remove(log_file)
-        except:
-            pass
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.logs_text(),
+        reply_markup=templ.logs_kb(),
+        callback=callback
+    )
 
 
 @router.callback_query(calls.BootErrorFile.filter())
@@ -1540,13 +1588,14 @@ async def callback_deals_filter(callback: CallbackQuery, state: FSMContext):
 
     data = await state.get_data()
     last_page = data.get("last_page", 0)
-    deals_filter = data.get("deals_filter") 
+    deals_filter = data.get("deals_filter") or default_filter("deals")
 
     await throw_float_message(
         state=state,
         message=callback.message,
         text=templ.deals_float_text("✨ Настройте <b>фильтр</b> сделок:"),
-        reply_markup=templ.deals_filter_kb(deals_filter, last_page)
+        reply_markup=templ.deals_filter_kb(deals_filter, last_page),
+        callback=callback
     )
 
 
@@ -1558,7 +1607,7 @@ async def callback_change_deals_filter(callback: CallbackQuery, callback_data: c
     st = callback_data.st
 
     data = await state.get_data()
-    filter = data.get("deals_filter")
+    filter = data.get("deals_filter") or default_filter("deals")
     
     if 0 < di < 3:
         if not filter["statuses"]:
@@ -1598,13 +1647,14 @@ async def callback_items_filter(callback: CallbackQuery, state: FSMContext):
 
     data = await state.get_data()
     last_page = data.get("last_page", 0)
-    items_filter = data.get("items_filter") 
+    items_filter = data.get("items_filter") or default_filter("items")
 
     await throw_float_message(
         state=state,
         message=callback.message,
         text=templ.items_float_text("✨ Настройте <b>фильтр</b> товаров:"),
-        reply_markup=templ.items_filter_kb(items_filter, last_page)
+        reply_markup=templ.items_filter_kb(items_filter, last_page),
+        callback=callback
     )
 
 
@@ -1617,7 +1667,7 @@ async def callback_change_items_filter(callback: CallbackQuery, callback_data: c
     ga_id = callback_data.ga_id
     ca_id = callback_data.ca_id
 
-    filter = data.get("items_filter")
+    filter = data.get("items_filter") or default_filter("items")
 
     if st == 1:
         if ItemStatuses.PENDING_APPROVAL in filter["statuses"]:
@@ -1667,6 +1717,8 @@ async def callback_change_items_filter(callback: CallbackQuery, callback_data: c
     elif ga_id != "":
         games = data.get("games") or []
         game = next((g for g in games if g.id == ga_id), None)
+        if game is None:
+            return await notify(callback, "🔄 Список игр устарел — найдите игру заново", alert=True)
         
         filter["game_id"] = ga_id
         filter["game_name"] = game.name
@@ -1676,6 +1728,8 @@ async def callback_change_items_filter(callback: CallbackQuery, callback_data: c
     elif ca_id != "":
         cats = data.get("cats") or []
         cat = next((c for c in cats if c.id == ca_id), None)
+        if cat is None:
+            return await notify(callback, "🔄 Список категорий устарел — выберите игру заново", alert=True)
         
         filter["category_id"] = ca_id
         filter["category_name"] = cat.name
@@ -1692,11 +1746,13 @@ async def callback_sel_items_filter_category(callback: CallbackQuery, state: FSM
 
     data = await state.get_data()
     games = data.get("games") or []
-    filter = data.get("items_filter") or {}
+    filter = data.get("items_filter") or default_filter("items")
     
     game_id = filter.get("game_id")
     game_name = filter.get("game_name")
     game = next((g for g in games if g.id == game_id), None)
+    if game is None:
+        return await notify(callback, "🔄 Сначала выберите игру в фильтре", alert=True)
 
     cats = game.categories
     await state.update_data(cats=cats)
@@ -1728,7 +1784,8 @@ async def callback_sel_item_pr_status(callback: CallbackQuery, state: FSMContext
             state=state,
             message=callback.message,
             text=templ.item_float_text("⚡ Выберите <b>статус приоритета</b> товара:"),
-            reply_markup=templ.sel_item_pr_status_kb(item, pr_statuses)
+            reply_markup=templ.sel_item_pr_status_kb(item, pr_statuses),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
@@ -1746,13 +1803,14 @@ async def callback_transactions_filter(callback: CallbackQuery, state: FSMContex
 
     data = await state.get_data()
     last_page = data.get("last_page", 0)
-    transactions_filter = data.get("transactions_filter") 
+    transactions_filter = data.get("transactions_filter") or default_filter("transactions")
 
     await throw_float_message(
         state=state,
         message=callback.message,
         text=templ.transactions_float_text("✨ Настройте <b>фильтр</b> транзакций:"),
-        reply_markup=templ.transactions_filter_kb(transactions_filter, last_page)
+        reply_markup=templ.transactions_filter_kb(transactions_filter, last_page),
+        callback=callback
     )
 
 
@@ -1770,7 +1828,7 @@ async def callback_change_transactions_filter(callback: CallbackQuery, callback_
     to_dt = callback_data.to_dt
 
     data = await state.get_data()
-    filter = data.get("transactions_filter")
+    filter = data.get("transactions_filter") or default_filter("transactions")
 
     if st == 1:
         filter["status"] = TransactionStatuses.PENDING
@@ -1830,17 +1888,15 @@ async def callback_change_transactions_filter(callback: CallbackQuery, callback_
     if max_val >= 0:
         filter["max_value"] = max_val or None
 
-    if len(from_dt) > 0:
-        date = parse_date(from_dt)
-        filter["from_date"] = date
-    elif from_dt == "clear":
+    if from_dt == "clear":
         filter["from_date"] = None
+    elif from_dt:
+        filter["from_date"] = parse_date(from_dt)
         
-    if len(to_dt) > 0:
-        date = parse_date(to_dt)
-        filter["to_date"] = date
-    elif to_dt == "clear":
+    if to_dt == "clear":
         filter["to_date"] = None
+    elif to_dt:
+        filter["to_date"] = parse_date(to_dt)
 
     await state.update_data(transactions_filter=filter)
     await answer_callback(callback.bot, callback)
@@ -1854,13 +1910,14 @@ async def callback_reviews_filter(callback: CallbackQuery, state: FSMContext):
 
     data = await state.get_data()
     last_page = data.get("last_page", 0)
-    reviews_filter = data.get("reviews_filter") 
+    reviews_filter = data.get("reviews_filter") or default_filter("reviews")
 
     await throw_float_message(
         state=state,
         message=callback.message,
         text=templ.reviews_float_text("✨ Настройте <b>фильтр</b> отзывов:"),
-        reply_markup=templ.reviews_filter_kb(reviews_filter, last_page)
+        reply_markup=templ.reviews_filter_kb(reviews_filter, last_page),
+        callback=callback
     )
 
 
@@ -1878,7 +1935,7 @@ async def callback_change_reviews_filter(callback: CallbackQuery, callback_data:
     max_pr = callback_data.max_pr
 
     data = await state.get_data()
-    filter = data.get("reviews_filter")
+    filter = data.get("reviews_filter") or default_filter("reviews")
 
     if st == 1:
         filter["status"] = ReviewStatuses.APPROVED
@@ -1900,6 +1957,8 @@ async def callback_change_reviews_filter(callback: CallbackQuery, callback_data:
     elif ga_id != "":
         games = data.get("games") or []
         game = next((g for g in games if g.id == ga_id), None)
+        if game is None:
+            return await notify(callback, "🔄 Список игр устарел — найдите игру заново", alert=True)
         
         filter["game_id"] = ga_id
         filter["game_name"] = game.name
@@ -1909,6 +1968,8 @@ async def callback_change_reviews_filter(callback: CallbackQuery, callback_data:
     elif ca_id != "":
         cats = data.get("cats") or []
         cat = next((c for c in cats if c.id == ca_id), None)
+        if cat is None:
+            return await notify(callback, "🔄 Список категорий устарел — выберите игру заново", alert=True)
         
         filter["category_id"] = ca_id
         filter["category_name"] = cat.name
@@ -1930,11 +1991,13 @@ async def callback_sel_reviews_filter_category(callback: CallbackQuery, state: F
 
     data = await state.get_data()
     games = data.get("games") or []
-    filter = data.get("reviews_filter") or {}
+    filter = data.get("reviews_filter") or default_filter("reviews")
     
     game_id = filter.get("game_id")
     game_name = filter.get("game_name")
     game = next((g for g in games if g.id == game_id), None)
+    if game is None:
+        return await notify(callback, "🔄 Сначала выберите игру в фильтре", alert=True)
 
     cats = game.categories
     await state.update_data(cats=cats)

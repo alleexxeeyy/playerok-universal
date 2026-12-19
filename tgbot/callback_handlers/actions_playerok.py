@@ -42,14 +42,16 @@ async def callback_fast_send_fast_reply(callback: CallbackQuery, callback_data: 
             text=templ.do_action_text(
                 f"✅ Быстрое сообщение <b>успешно отправлено</b>: <blockquote>{esc(reply_text)}</blockquote>"
             ),
-            reply_markup=templ.destroy_kb()
+            reply_markup=templ.destroy_kb(),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.do_action_text(e),
-            reply_markup=templ.destroy_kb()
+            reply_markup=templ.destroy_kb(),
+            callback=callback
         )
 
 
@@ -78,7 +80,8 @@ async def callback_send_fast_reply(callback: CallbackQuery, callback_data: calls
             state=state,
             message=callback.message,
             text=templ.chat_float_text(chat, e),
-            reply_markup=templ.back_kb(calls.ChatPage(id=chat_id).pack())
+            reply_markup=templ.back_kb(calls.ChatPage(id=chat_id).pack()),
+            callback=callback
         )
 
 
@@ -109,14 +112,16 @@ async def callback_fast_change_deal_status(callback: CallbackQuery, callback_dat
             state=state,
             message=callback.message,
             text=templ.do_action_text(text),
-            reply_markup=templ.destroy_kb()
+            reply_markup=templ.destroy_kb(),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.do_action_text(e),
-            reply_markup=templ.destroy_kb()
+            reply_markup=templ.destroy_kb(),
+            callback=callback
         )
     finally:
         release(("deal_status", callback_data.id))
@@ -154,7 +159,8 @@ async def callback_apply_deal_status(callback: CallbackQuery, callback_data: cal
             state=state,
             message=callback.message,
             text=templ.deal_float_text(e),
-            reply_markup=templ.back_kb(calls.DealPage(id=callback_data.id).pack())
+            reply_markup=templ.back_kb(calls.DealPage(id=callback_data.id).pack()),
+            callback=callback
         )
     finally:
         release(("deal_status", callback_data.id))
@@ -165,13 +171,14 @@ async def callback_fast_sel_message_template(callback: CallbackQuery, callback_d
     await state.set_state(states.ActionsStates.waiting_for_fast_problem_description)
     data = await state.get_data()
 
-    mts = data.get("mts")
     mt_id = callback_data.id
-    await state.update_data(mt_id=mt_id)
+    mt = next((mt for mt in data.get("mts") or [] if mt.id == mt_id), None)
+    if mt is None:
+        await state.set_state(None)
+        return await notify(callback, "🔄 Список категорий устарел — нажмите «⚠️ Проблема» в уведомлении ещё раз", alert=True)
 
-    mt = next((mt for mt in mts if mt.id == mt_id), None)
     mt_str = f"<b>{esc(mt.title)}</b>\n{esc(mt.text)}"
-    await state.update_data(mt_str=mt_str)
+    await state.update_data(mt_id=mt_id, mt_str=mt_str)
 
     await throw_float_message(
         state=state,
@@ -181,7 +188,8 @@ async def callback_fast_sel_message_template(callback: CallbackQuery, callback_d
             f"<blockquote>{mt_str}</blockquote>"
             f"\n\n💬 Введите <b>описание проблемы</b>:"
         ),
-        reply_markup=templ.destroy_kb()
+        reply_markup=templ.destroy_kb(),
+        callback=callback
     )
 
 
@@ -208,13 +216,17 @@ async def callback_sel_message_template(callback: CallbackQuery, callback_data: 
             f"<blockquote>{mt_str}</blockquote>"
             f"\n\n💬 Введите <b>описание проблемы</b>:"
         ),
-        reply_markup=templ.back_kb(calls.DealPage(id=deal_id).pack())
+        reply_markup=templ.back_kb(calls.DealPage(id=deal_id).pack()),
+        callback=callback
     )
 
 
 @router.callback_query(calls.FastReportDealProblem.filter())
 async def callback_fast_report_deal_problem(callback: CallbackQuery, callback_data: calls.FastReportDealProblem, state: FSMContext):
     deal_id = callback_data.id
+    if not claim(("deal_problem", deal_id)): # двойное «Подтвердить» не создаст две жалобы
+        return await notify(callback, "⏳ Уже выполняется — дождитесь результата", alert=True)
+    problem_desc = None
     try:
         await state.set_state(None)
         data = await state.get_data()
@@ -223,6 +235,10 @@ async def callback_fast_report_deal_problem(callback: CallbackQuery, callback_da
 
         mt_id = data.get("mt_id")
         problem_desc = data.get("problem_desc")
+        if not mt_id or not problem_desc:
+            raise Exception("❌ Жалоба уже отправлена или меню устарело — начните заново из уведомления")
+        await state.update_data(problem_desc=None)
+        await throw_float_message(state, callback.message, "⌛", callback=callback)
 
         await pl_call(acc.report_deal_problem, deal_id, problem_desc, mt_id)
 
@@ -232,20 +248,29 @@ async def callback_fast_report_deal_problem(callback: CallbackQuery, callback_da
             text=templ.do_action_text(
                 f"✅ Проблема <b>успешно создана</b>"
             ),
-            reply_markup=templ.destroy_kb()
+            reply_markup=templ.destroy_kb(),
+            callback=callback
         )
     except Exception as e:
+        if problem_desc:
+            await state.update_data(problem_desc=problem_desc) # запрос не прошёл — описание не теряем
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.do_action_text(e),
-            reply_markup=templ.destroy_kb()
+            reply_markup=templ.destroy_kb(),
+            callback=callback
         )
+    finally:
+        release(("deal_problem", deal_id))
 
 
 @router.callback_query(calls.ReportDealProblem.filter())
 async def callback_report_deal_problem(callback: CallbackQuery, callback_data: calls.ReportDealProblem, state: FSMContext):
     deal_id = callback_data.id
+    if not claim(("deal_problem", deal_id)):
+        return await notify(callback, "⏳ Уже выполняется — дождитесь результата", alert=True)
+    problem_desc = None
     try:
         await state.set_state(None)
         data = await state.get_data()
@@ -254,6 +279,10 @@ async def callback_report_deal_problem(callback: CallbackQuery, callback_data: c
 
         mt_id = data.get("mt_id")
         problem_desc = data.get("problem_desc")
+        if not mt_id or not problem_desc:
+            raise Exception("❌ Жалоба уже отправлена или меню устарело — начните заново со страницы сделки")
+        await state.update_data(problem_desc=None)
+        await throw_float_message(state, callback.message, "⌛", callback=callback)
 
         await pl_call(acc.report_deal_problem, deal_id, problem_desc, mt_id)
 
@@ -261,12 +290,17 @@ async def callback_report_deal_problem(callback: CallbackQuery, callback_data: c
             callback, calls.DealPage(id=deal_id), state
         )
     except Exception as e:
+        if problem_desc:
+            await state.update_data(problem_desc=problem_desc) # запрос не прошёл — описание не теряем
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.deal_float_text(e),
-            reply_markup=templ.back_kb(calls.DealPage(id=deal_id).pack())
+            reply_markup=templ.back_kb(calls.DealPage(id=deal_id).pack()),
+            callback=callback
         )
+    finally:
+        release(("deal_problem", deal_id))
 
 
 @router.callback_query(calls.PublishItem.filter())
@@ -294,7 +328,8 @@ async def callback_publish_item(callback: CallbackQuery, callback_data: calls.Pu
             state=state,
             message=callback.message,
             text=templ.item_float_text(e),
-            reply_markup=templ.back_kb(calls.ItemPage(id=item_id).pack())
+            reply_markup=templ.back_kb(calls.ItemPage(id=item_id).pack()),
+            callback=callback
         )
     finally:
         release(("item_paid", callback_data.id))
@@ -325,7 +360,8 @@ async def callback_increase_item_priority(callback: CallbackQuery, callback_data
             state=state,
             message=callback.message,
             text=templ.item_float_text(e),
-            reply_markup=templ.back_kb(calls.ItemPage(id=item_id).pack())
+            reply_markup=templ.back_kb(calls.ItemPage(id=item_id).pack()),
+            callback=callback
         )
     finally:
         release(("item_paid", callback_data.id))
@@ -341,7 +377,7 @@ async def callback_delete_item(callback: CallbackQuery, callback_data: calls.Del
         data = await state.get_data()
         last_page = data.get("last_page", 0)
 
-        await throw_float_message(state, callback.message, "⌛", callback=callback)
+        await throw_float_message(state, callback.message, "⌛") # на коллбэк отвечает тост об удалении ниже
         await pl_call(pl_account().remove_item, item_id)
         await notify(callback, "🗑️ Товар удалён")
 
@@ -356,7 +392,8 @@ async def callback_delete_item(callback: CallbackQuery, callback_data: calls.Del
             state=state,
             message=callback.message,
             text=templ.item_float_text(e),
-            reply_markup=templ.back_kb(calls.ItemPage(id=item_id).pack())
+            reply_markup=templ.back_kb(calls.ItemPage(id=item_id).pack()),
+            callback=callback
         )
     finally:
         release(("item_delete", item_id))

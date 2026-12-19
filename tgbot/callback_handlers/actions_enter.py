@@ -57,7 +57,8 @@ async def callback_enter_new_fast_reply_text(callback: CallbackQuery, state: FSM
         text=templ.new_fast_reply_text(
             f"💬 Введите <b>текст сообщения</b> быстрого ответа:"
         ),
-        reply_markup=templ.back_kb(calls.FastRepliesPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.FastRepliesPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -76,7 +77,8 @@ async def callback_enter_chat_answer_message(callback: CallbackQuery, state: FSM
             f"💬 Введите <b>текст сообщения</b> для ответа:"
             f"\n\n🖼️ Вы также можете отправить <b>изображения</b>"
         ),
-        reply_markup=templ.back_kb(calls.ChatPage(id=chat.id).pack())
+        reply_markup=templ.back_kb(calls.ChatPage(id=chat.id).pack()),
+        callback=callback
     )
 
 
@@ -95,7 +97,8 @@ async def callback_enter_cookies(callback: CallbackQuery, state: FSMContext):
             f"🍪 Введите новые <b>Cookie-данные</b> вашего аккаунта:"
             f"\n\n・ <b>Текущие:</b> <blockquote>{cookies}</blockquote>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack()),
+        callback=callback
     )
 
 
@@ -141,7 +144,8 @@ async def callback_enter_user_agent(callback: CallbackQuery, state: FSMContext):
             f"🎩 Введите новый <b>User Agent</b> вашего браузера:"
             f"\n\n・ <b>Текущее:</b> <code>{user_agent}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack()),
+        callback=callback
     )
 
 
@@ -159,7 +163,8 @@ async def callback_enter_pl_proxy(callback: CallbackQuery, state: FSMContext):
             f"🌐 Введите новый <b>прокси для Playerok</b> (формат: user:pass@ip:port или ip:port):"
             f"\n\n・ <b>Текущий:</b> <code>{proxy}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
     )
 
 
@@ -177,7 +182,8 @@ async def callback_enter_tg_proxy(callback: CallbackQuery, state: FSMContext):
             f"🌐 Введите новый <b>прокси для Telegram</b> (формат: user:pass@ip:port или ip:port):"
             f"\n\n・ <b>Текущий:</b> <code>{proxy}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
     )
 
 
@@ -197,7 +203,8 @@ async def callback_enter_tg_custom_api_url(callback: CallbackQuery, state: FSMCo
             f"\n\n<blockquote><b>(?)</b> Указывается вместо api.telegram.org, если Telegram заблокирован. Пример: https://tg-proxy.ваш-поддомен.workers.dev"
             f"\n\nПосле изменения нужно перезагрузить бота, чтобы новый URL применился.</blockquote>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
     )
 
 
@@ -215,7 +222,8 @@ async def callback_enter_requests_timeout(callback: CallbackQuery, state: FSMCon
             f"📶 Введите новый <b>таймаут подключения</b> (в секундах):"
             f"\n\n・ <b>Текущее:</b> <code>{requests_timeout}</code> сек."
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
     )
 
 
@@ -233,7 +241,8 @@ async def callback_enter_watermark_value(callback: CallbackQuery, state: FSMCont
             f"🏷️©️ Введите новый <b>текст водяного знака</b> под сообщениями:"
             f"\n\n・ <b>Текущее:</b> <code>{watermark_value}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="other").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="other").pack()),
+        callback=callback
     )
 
 
@@ -251,7 +260,8 @@ async def callback_enter_new_included_restore_items(callback: CallbackQuery, sta
             f"(например, <code>https://playerok.com/products/samp-akkaunt</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.IncludedRestoreItemsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.IncludedRestoreItemsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -269,7 +279,8 @@ async def callback_enter_new_excluded_restore_items(callback: CallbackQuery, sta
             f"(например, <code>https://playerok.com/products/samp-akkaunt</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.ExcludedRestoreItemsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.ExcludedRestoreItemsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -287,7 +298,8 @@ async def callback_enter_new_included_complete_deal_items(callback: CallbackQuer
             f"(например, <code>https://playerok.com/products/samp-akkaunt</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.IncludedCompleteDealsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.IncludedCompleteDealsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -305,7 +317,8 @@ async def callback_enter_new_excluded_complete_deal_items(callback: CallbackQuer
             f"(например, <code>https://playerok.com/products/samp-akkaunt</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.ExcludedCompleteDealsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.ExcludedCompleteDealsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -323,7 +336,8 @@ async def callback_enter_auto_bump_items_interval(callback: CallbackQuery, state
             f"⏰ Введите <b>интервал поднятия товаров</b>:"
             f"\n\n・ <b>Текущее:</b> <code>{interval}</code> сек."
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -341,7 +355,8 @@ async def callback_enter_auto_bump_items_position(callback: CallbackQuery, state
             f"📊 Введите <b>позицию, выйдя за которую товар будет подниматься</b>:"
             f"\n\n・ <b>Текущее:</b> <code>{position}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -359,7 +374,8 @@ async def callback_enter_auto_bump_items_cooldown(callback: CallbackQuery, state
             f"🕒 Введите <b>кулдаун поднятия одного товара</b>:"
             f"\n\n・ <b>Текущее:</b> <code>{cooldown}</code> сек."
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -377,7 +393,8 @@ async def callback_enter_auto_bump_items_night_interval(callback: CallbackQuery,
             f"⏰ Введите <b>интервал поднятия товаров ночью</b>:"
             f"\n\n・ <b>Текущее:</b> <code>{interval}</code> сек."
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -395,7 +412,8 @@ async def callback_enter_auto_bump_items_night_position(callback: CallbackQuery,
             f"📊 Введите <b>позицию, выйдя за которую товар будет подниматься ночью</b>:"
             f"\n\n・ <b>Текущее:</b> <code>{position}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -413,7 +431,8 @@ async def callback_enter_auto_bump_items_night_time_from(callback: CallbackQuery
             f"🕓 Введите <b>время начала ночи</b> в формате <code>ЧЧ:ММ</code> (например, <code>23:00</code>):"
             f"\n\n・ <b>Текущее:</b> <code>{time_from}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -431,7 +450,8 @@ async def callback_enter_auto_bump_items_night_time_to(callback: CallbackQuery, 
             f"🕗 Введите <b>время конца ночи</b> в формате <code>ЧЧ:ММ</code> (например, <code>08:00</code>):"
             f"\n\n・ <b>Текущее:</b> <code>{time_to}</code>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -449,7 +469,8 @@ async def callback_enter_new_included_bump_items(callback: CallbackQuery, state:
             f"(например, <code>https://playerok.com/products/samp-akkaunt</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.IncludedBumpItemsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.IncludedBumpItemsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -467,7 +488,8 @@ async def callback_enter_new_excluded_bump_items(callback: CallbackQuery, state:
             f"(например, <code>https://playerok.com/products/samp-akkaunt</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.ExcludedBumpItemsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.ExcludedBumpItemsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -481,7 +503,8 @@ async def callback_enter_new_custom_command(callback: CallbackQuery, state: FSMC
         state=state,
         message=callback.message,
         text=templ.new_comm_float_text(f"⌨️ Введите <b>новую команду</b> (например, <code>!тест</code>):"),
-        reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -526,14 +549,16 @@ async def callback_enter_custom_command_answer(callback: CallbackQuery, state: F
                 f"💬 Введите новый <b>текст ответа</b> команды <code>{esc(command)}</code>:"
                 f"\n\n・ <b>Текущее:</b> <blockquote>{custom_command_answer}</blockquote>"
             ),
-            reply_markup=templ.back_kb(calls.CustomCommandPage(command=command).pack())
+            reply_markup=templ.back_kb(templ.command_page_cb(command)),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.comm_page_float_text(e),
-            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.CustomCommandsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -551,7 +576,8 @@ async def callback_enter_new_auto_delivery_items(callback: CallbackQuery, state:
             f"(например, <code>https://playerok.com/products/telegram-podpischiki</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -579,14 +605,16 @@ async def callback_enter_auto_delivery_items(callback: CallbackQuery, state: FSM
                 f"\n\n📄 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
                 f"\n\n・ <b>Текущее:</b> {current}"
             ),
-            reply_markup=templ.back_kb(calls.AutoDeliveryPage(index=index).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveryPage(index=index).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.deliv_page_float_text(e),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -613,14 +641,16 @@ async def callback_enter_auto_delivery_message(callback: CallbackQuery, state: F
                 f"💬 Введите новое <b>сообщение</b> после покупки:"
                 f"\n\n・ <b>Текущее:</b> <blockquote>{auto_delivery_message}</blockquote>"
             ),
-            reply_markup=templ.back_kb(calls.AutoDeliveryPage(index=index).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveryPage(index=index).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.deliv_page_float_text(e),
-            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.AutoDeliveriesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -644,14 +674,16 @@ async def callback_enter_auto_delivery_goods_add(callback: CallbackQuery, state:
                 f"📦 Отправьте <b>товары</b> для добавления в поштучную выдачу (1 строка = 1 товар):"
                 f"\n\n📄 Можно прислать <b>.txt файл</b>"
             ),
-            reply_markup=templ.back_kb(calls.DelivGoodsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DelivGoodsPagination(page=last_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.new_deliv_goods_float_text(e),
-            reply_markup=templ.back_kb(calls.DelivGoodsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DelivGoodsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -669,7 +701,8 @@ async def callback_enter_new_data_replacement_items(callback: CallbackQuery, sta
             f"(например, <code>https://playerok.com/products/steam-akkaunt</code>):"
             f"\n\n📄 Несколько товаров — 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
         ),
-        reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+        reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+        callback=callback
     )
 
 
@@ -697,14 +730,16 @@ async def callback_enter_data_replacement_items(callback: CallbackQuery, state: 
                 f"\n\n📄 1 строка = 1 ссылка, можно прислать <b>.txt файл</b>"
                 f"\n\n・ <b>Текущее:</b> {current}"
             ),
-            reply_markup=templ.back_kb(calls.DataReplacementPage(index=index).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementPage(index=index).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.data_replacement_float_text(e),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -731,14 +766,16 @@ async def callback_enter_data_replacement_separator(callback: CallbackQuery, sta
                 f"🔣 Введите новый <b>разделитель</b>, которым разделены значения в строке данных:"
                 f"\n\n・ <b>Текущий:</b> <code>{separator}</code>"
             ),
-            reply_markup=templ.back_kb(calls.DataReplacementPage(index=index).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementPage(index=index).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.data_replacement_float_text(e),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -765,14 +802,16 @@ async def callback_enter_data_replacement_values_add(callback: CallbackQuery, st
                 f"разделителем <code>{escape_html(separator)}</code>):"
                 f"\n\n📄 Можно прислать <b>.txt файл</b>"
             ),
-            reply_markup=templ.back_kb(calls.DataReplacementValuesPagination(page=values_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementValuesPagination(page=values_page).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.new_data_replacement_values_float_text(e),
-            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.DataReplacementsPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -791,7 +830,8 @@ async def callback_enter_auto_withdrawal_interval(callback: CallbackQuery, state
             f"⏰ Введите новый <b>интервал вывода средств</b> (в секундах):"
             f"\n\n・ <b>Текущее:</b> <code>{interval}</code> сек."
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
+        callback=callback
     )
 
 
@@ -806,7 +846,8 @@ async def callback_enter_usdt_address(callback: CallbackQuery, state: FSMContext
         text=templ.withdrawal_usdt_float_text(
             f"💲 Введите <b>адрес кошелька</b> USDT (TRC20):"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
+        callback=callback
     )
 
 
@@ -833,14 +874,16 @@ async def callback_enter_message_text(callback: CallbackQuery, state: FSMContext
                 f"💬 Введите новый <b>текст сообщения</b> «{sett.get_message_label(message_id)}»:"
                 f"\n\n・ <b>Текущее:</b> <blockquote>{escape_html(mess_text)}</blockquote>"
             ),
-            reply_markup=templ.back_kb(calls.MessagePage(message_id=message_id).pack())
+            reply_markup=templ.back_kb(calls.MessagePage(message_id=message_id).pack()),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
             state=state,
             message=callback.message,
             text=templ.mess_float_text(e),
-            reply_markup=templ.back_kb(calls.MessagePage(message_id=message_id).pack())
+            reply_markup=templ.back_kb(calls.MessagePage(message_id=message_id).pack()),
+            callback=callback
         )
 
 
@@ -858,7 +901,8 @@ async def callback_enter_notifications_chat_id(callback: CallbackQuery, state: F
             f"💬 Введите новый <b>ID чата для уведомлений</b> (вы можете указать как цифровой ID, так и юзернейм чата):"
             f"\n\n・ <b>Текущий:</b> {chat_id}"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="notifications").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="notifications").pack()),
+        callback=callback
     )
 
 
@@ -876,7 +920,8 @@ async def callback_enter_logs_max_file_size(callback: CallbackQuery, state: FSMC
             f"📄 Введите новый <b>максимальный размер файла логов</b> (в мегабайтах):"
             f"\n\n・ <b>Текущее:</b> <b>{max_file_size} MB</b>"
         ),
-        reply_markup=templ.back_kb(calls.MenuNavigation(to="logs").pack())
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="logs").pack()),
+        callback=callback
     )
 
 
@@ -887,7 +932,8 @@ async def callback_enter_items_filter_game_name(callback: CallbackQuery, state: 
         state=state,
         message=callback.message,
         text=templ.items_float_text("🎮 Введите <b>название игры</b> для поиска:"),
-        reply_markup=templ.back_kb("items_filter")
+        reply_markup=templ.back_kb("items_filter"),
+        callback=callback
     )
 
 
@@ -899,7 +945,8 @@ async def callback_enter_transactions_filter_min_value(callback: CallbackQuery, 
         state=state,
         message=callback.message,
         text=templ.transactions_float_text("💰 Введите <b>минимальную сумму</b> транзакций:"),
-        reply_markup=templ.back_kb("transactions_filter")
+        reply_markup=templ.back_kb("transactions_filter"),
+        callback=callback
     )
 
 
@@ -911,7 +958,8 @@ async def callback_enter_transactions_filter_max_value(callback: CallbackQuery, 
         state=state,
         message=callback.message,
         text=templ.transactions_float_text("💰 Введите <b>максимальную сумму</b> транзакций:"),
-        reply_markup=templ.back_kb("transactions_filter")
+        reply_markup=templ.back_kb("transactions_filter"),
+        callback=callback
     )
 
 
@@ -925,7 +973,8 @@ async def callback_enter_transactions_filter_from_date(callback: CallbackQuery, 
         text=templ.transactions_float_text(
             "📅 Введите <b>минимальную дату</b> транзакций (формат: <code>дд.мм.гггг</code>, например: <code>01.05.2026</code>):"
         ),
-        reply_markup=templ.back_kb("transactions_filter")
+        reply_markup=templ.back_kb("transactions_filter"),
+        callback=callback
     )
 
 
@@ -939,7 +988,8 @@ async def callback_enter_transactions_filter_to_date(callback: CallbackQuery, st
         text=templ.transactions_float_text(
             "📅 Введите <b>максимальную дату</b> транзакций (формат: <code>дд.мм.гггг</code>, например: <code>01.05.2026</code>):"
         ),
-        reply_markup=templ.back_kb("transactions_filter")
+        reply_markup=templ.back_kb("transactions_filter"),
+        callback=callback
     )
 
 
@@ -950,7 +1000,8 @@ async def callback_enter_reviews_filter_game_name(callback: CallbackQuery, state
         state=state,
         message=callback.message,
         text=templ.reviews_float_text("🎮 Введите <b>название игры</b> для поиска:"),
-        reply_markup=templ.back_kb("reviews_filter")
+        reply_markup=templ.back_kb("reviews_filter"),
+        callback=callback
     )
 
 
@@ -962,7 +1013,8 @@ async def callback_enter_reviews_filter_min_value(callback: CallbackQuery, state
         state=state,
         message=callback.message,
         text=templ.reviews_float_text("💰 Введите <b>минимальную цену</b> товаров:"),
-        reply_markup=templ.back_kb("reviews_filter")
+        reply_markup=templ.back_kb("reviews_filter"),
+        callback=callback
     )
 
 
@@ -974,7 +1026,8 @@ async def callback_enter_reviews_filter_max_value(callback: CallbackQuery, state
         state=state,
         message=callback.message,
         text=templ.reviews_float_text("💰 Введите <b>максимальную цену</b> товаров:"),
-        reply_markup=templ.back_kb("reviews_filter")
+        reply_markup=templ.back_kb("reviews_filter"),
+        callback=callback
     )
 
 

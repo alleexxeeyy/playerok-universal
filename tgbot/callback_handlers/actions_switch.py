@@ -395,7 +395,8 @@ async def callback_switch_message_enabled(callback: CallbackQuery, state: FSMCon
             state=state,
             message=callback.message,
             text=templ.mess_float_text(e),
-            reply_markup=templ.back_kb(calls.MessagesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.MessagesPagination(page=last_page).pack()),
+            callback=callback
         )
 
 
@@ -427,5 +428,6 @@ async def callback_switch_module_enabled(callback: CallbackQuery, state: FSMCont
             state=state,
             message=callback.message,
             text=templ.module_page_float_text(e),
-            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack())
+            reply_markup=templ.back_kb(calls.ModulesPagination(page=last_page).pack()),
+            callback=callback
         )

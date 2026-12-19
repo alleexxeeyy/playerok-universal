@@ -1,3 +1,4 @@
+import re
 import asyncio
 import os
 import traceback
@@ -277,20 +278,22 @@ async def handler_waiting_for_requests_timeout(message: types.Message, state: FS
         )
 
 
+def parse_notifications_chat_id(text: str | None) -> str:
+    text = (text or "").strip()
+    if re.fullmatch(r"-?[0-9]+", text):
+        # с минусом — готовый ID чата (-100…), без минуса — номер супергруппы, как в ссылке t.me/c/<номер>
+        return text if text.startswith("-") else "-100" + text
+    if re.fullmatch(r"@?[A-Za-z][A-Za-z0-9_]{3,31}", text):
+        return "@" + text.lstrip("@")
+    raise Exception("❌ Укажите ID чата (например <code>-1001234567890</code>) или @username канала")
+
+
 @router.message(states.SettingsStates.waiting_for_notifications_chat_id, F.text)
 async def handler_waiting_for_notifications_chat_id(message: types.Message, state: FSMContext):
     try:
         await state.set_state(None)
         
-        chat_input = message.text
-        
-        if len(chat_input) < 0:
-            raise Exception("❌ Слишком низкое значение")
-        
-        if chat_input.isdigit(): 
-            chat_id = "-100" + str(chat_input).replace("-100", "")
-        else: 
-            chat_id = "@" + str(chat_input).replace("@", "")
+        chat_id = parse_notifications_chat_id(message.text)
         
         with sett.edit("config") as config:
             config["playerok"]["notifications"]["chat_id"] = chat_id
@@ -298,7 +301,7 @@ async def handler_waiting_for_notifications_chat_id(message: types.Message, stat
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.notifications_float_text(f"✅ <b>Чат для уведомлений</b> был успешно изменён на <b>{chat_id}</b>"),
+            text=templ.notifications_float_text(f"✅ <b>Чат для уведомлений</b> был успешно изменён на <b>{esc(chat_id)}</b>"),
             reply_markup=templ.back_kb(calls.MenuNavigation(to="notifications").pack())
         )
     except Exception as e:

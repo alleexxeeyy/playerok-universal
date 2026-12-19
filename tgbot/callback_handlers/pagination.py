@@ -234,6 +234,8 @@ async def callback_auto_deliveries_pagination(callback: CallbackQuery, callback_
 async def render_deliv_goods(message: Message, state: FSMContext, page: int, callback: CallbackQuery = None):
     data = await state.get_data()
     index = data.get("auto_delivery_index")
+    if index is None: # после перезапуска или удаления авто-выдачи — возвращаем к списку
+        return await render_auto_deliveries(message, state, data.get("last_page", 0), callback)
     
     await state.update_data(last_page=page)
     
@@ -432,6 +434,35 @@ async def callback_sbp_banks_pagination(callback: CallbackQuery, callback_data: 
 MAX_PAGE_LOAD_REQUESTS = 10
 
 
+def default_filter(kind: str) -> dict:
+    # после перезапуска стейт пустой — старое меню фильтра не должно падать на None
+    return {
+        "deals": {"direction": None, "statuses": []},
+        "items": {"statuses": [], "game_id": None, "game_name": None, "category_id": None, "category_name": None},
+        "transactions": {
+            "operation": None,
+            "status": None,
+            "provider_id": None,
+            "min_value": None,
+            "max_value": None,
+            "from_date": None,
+            "to_date": None
+        },
+        "reviews": {
+            "status": None,
+            "comment_required": False,
+            "rating": None,
+            "game_id": None,
+            "game_name": None,
+            "category_id": None,
+            "category_name": None,
+            "min_item_price": None,
+            "max_item_price": None,
+            "sort_direction": SortDirections.DESC
+        },
+    }[kind]
+
+
 async def load_cursor_list(state: FSMContext, message: Message, key: str, page: int, fetch, reset: bool = False) -> list:
     data = await state.get_data()
     objects = [] if reset else list(data.get(key) or [])
@@ -504,7 +535,7 @@ async def render_deals(message: Message, state: FSMContext, page: int, callback:
         last_deals_filter = data.get("last_deals_filter")
 
         if not deals_filter:
-            deals_filter = {"direction": None, "statuses": []}
+            deals_filter = default_filter("deals")
             await state.update_data(deals_filter=deals_filter)
 
         await state.update_data(last_deals_filter=copy.deepcopy(deals_filter))
@@ -548,6 +579,23 @@ async def callback_deals_pagination(callback: CallbackQuery, callback_data: call
     await render_deals(callback.message, state, callback_data.page, callback, upd=callback_data.upd)
 
 
+def message_template_type(value) -> MessageTemplateTypes:
+    # в кнопках тип бывает и числом, и строкой: «0» == 0 не сравнивалось, и всегда открывались категории завершённой сделки
+    try: return MessageTemplateTypes(int(value))
+    except (TypeError, ValueError): return MessageTemplateTypes.FINISHED_DEAL_PROBLEM
+
+
+async def load_message_templates(state: FSMContext, message: Message, acc, type: MessageTemplateTypes) -> list:
+    # категории жалоб у активной и завершённой сделки разные — кэш по типу, иначе жалоба уйдёт с чужой категорией
+    key = f"mts_{type.name}"
+    mt = (await state.get_data()).get(key) or []
+    if not mt:
+        await throw_float_message(state, message, "⌛️")
+        mt = (await pl_call(acc.get_message_templates, count=24, type=type)).message_templates
+    await state.update_data(mts=mt, **{key: mt})
+    return mt
+
+
 async def render_sel_message_template(message: Message, state: FSMContext, page: int, callback: CallbackQuery = None):
     data = await state.get_data()
     deal_id = data.get("deal_id")
@@ -558,29 +606,15 @@ async def render_sel_message_template(message: Message, state: FSMContext, page:
 
         await state.update_data(last_page=page)
 
-        if type_int == 0:
-            type = MessageTemplateTypes.ACTIVE_DEAL_PROBLEM
-        else:
-            type = MessageTemplateTypes.FINISHED_DEAL_PROBLEM
+        type = message_template_type(type_int)
 
-        deal = data.get("deal")
-        if not deal:
-            deal = await pl_call(acc.get_deal, id=deal_id)
-
-        data = await state.get_data()
-        mt = data.get("mts") or []
-
-        if not mt:
-            await throw_float_message(state, message, "⌛️")
-            mt_list = await pl_call(acc.get_message_templates, count=24, type=type)
-            mt = mt_list.message_templates
-            await state.update_data(mts=mt)
+        mt = await load_message_templates(state, message, acc, type)
 
         await throw_float_message(
             state=state,
             message=message,
             text=templ.deal_float_text("🗂️ Выберите <b>категорию проблемы</b>:"),
-            reply_markup=templ.sel_message_template_kb(mt, deal_id, type_int, page),
+            reply_markup=templ.sel_message_template_kb(mt, deal_id, type.value, page),
             callback=callback
         )
     except Exception as e:
@@ -610,25 +644,15 @@ async def render_fast_sel_message_template(message: Message, state: FSMContext, 
 
         await state.update_data(last_page=page)
 
-        if type_int == 0:
-            type = MessageTemplateTypes.ACTIVE_DEAL_PROBLEM
-        else:
-            type = MessageTemplateTypes.FINISHED_DEAL_PROBLEM
+        type = message_template_type(type_int)
 
-        data = await state.get_data()
-        mt = data.get("mts") or []
-
-        if not mt:
-            await throw_float_message(state, message, "⌛️")
-            mt_list = await pl_call(acc.get_message_templates, count=24, type=type)
-            mt = mt_list.message_templates
-            await state.update_data(mts=mt)
+        mt = await load_message_templates(state, message, acc, type)
 
         await throw_float_message(
             state=state,
             message=message,
             text=templ.deal_float_text("🗂️ Выберите <b>категорию проблемы</b>:"),
-            reply_markup=templ.fast_sel_message_template_kb(mt, deal_id, type_int, page),
+            reply_markup=templ.fast_sel_message_template_kb(mt, deal_id, str(type.value), page),
             callback=callback
         )
     except Exception as e:
@@ -655,7 +679,7 @@ async def render_items(message: Message, state: FSMContext, page: int, callback:
         last_items_filter = data.get("last_items_filter")
 
         if not items_filter:
-            items_filter = {"statuses": [], "game_id": None, "game_name": None, "category_id": None, "category_name": None}
+            items_filter = default_filter("items")
             await state.update_data(items_filter=items_filter)
 
         await state.update_data(last_items_filter=copy.deepcopy(items_filter))
@@ -707,15 +731,7 @@ async def render_transactions(message: Message, state: FSMContext, page: int, ca
         last_transactions_filter = data.get("last_transactions_filter")
 
         if not transactions_filter:
-            transactions_filter = {
-                "operation": None,
-                "status": None,
-                "provider_id": None,
-                "min_value": None,
-                "max_value": None,
-                "from_date": None,
-                "to_date": None
-            }
+            transactions_filter = default_filter("transactions")
             await state.update_data(transactions_filter=transactions_filter)
 
         await state.update_data(last_transactions_filter=copy.deepcopy(transactions_filter))
@@ -771,18 +787,7 @@ async def render_reviews(message: Message, state: FSMContext, page: int, callbac
         last_reviews_filter = data.get("last_reviews_filter")
 
         if not reviews_filter:
-            reviews_filter = {
-                "status": None,
-                "comment_required": False,
-                "rating": None,
-                "game_id": None,
-                "game_name": None,
-                "category_id": None,
-                "category_name": None,
-                "min_item_price": None,
-                "max_item_price": None,
-                "sort_direction": SortDirections.DESC
-            }
+            reviews_filter = default_filter("reviews")
             await state.update_data(reviews_filter=reviews_filter)
 
         await state.update_data(last_reviews_filter=copy.deepcopy(reviews_filter))

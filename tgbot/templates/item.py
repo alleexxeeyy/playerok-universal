@@ -16,7 +16,8 @@ def item_text(item: MyItem):
 
     name = item.name
     desc = item.description
-    image = item.attachments[0].url
+    image = item.attachments[0].url if item.attachments else None
+    image_link = f' <a href="{esc(image)}">(Изображение)</a>' if image else ""
     price = f"{item.raw_price}₽ <s>{item.price}</s>" if item.raw_price and item.raw_price != item.price else f"{item.price}₽"
 
     game = item.game.name
@@ -68,7 +69,7 @@ def item_text(item: MyItem):
     txt = textwrap.dedent(f"""
         <b>📄🛍️ Страница товара</b>
         \n<b>📂 Категория:</b> {esc(game)} ({esc(cat)})\n<b>💰 Цена:</b> {price}
-        \n<b>🏷️ Название:</b> {esc(name)} <a href="{esc(image)}">(Изображение)</a>\n<b>📃 Описание:</b> <blockquote>{esc(desc)}</blockquote>
+        \n<b>🏷️ Название:</b> {esc(name)}{image_link}\n<b>📃 Описание:</b> <blockquote>{esc(desc)}</blockquote>
         \n<b>👀 Статус:</b> {status_str}\n<b>🚀 Приоритет:</b> {priority}
         \n{data_str}
         \n<b>📅 Дата создания:</b> {date}

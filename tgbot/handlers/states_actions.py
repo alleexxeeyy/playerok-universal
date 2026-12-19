@@ -178,7 +178,7 @@ async def handler_waiting_for_fast_problem_description(message: types.Message, s
         deal_id = data.get("deal_id")
         mt_str = data.get("mt_str")
 
-        problem_desc = message.text
+        problem_desc = (message.text or message.caption or "").strip() # фото без подписи — описания нет
         if len(problem_desc) < 6:
             raise Exception("❌ Слишком короткое описание проблемы. Минимум 6 символов")
         
@@ -214,7 +214,7 @@ async def handler_waiting_for_problem_description(message: types.Message, state:
         deal_id = data.get("deal_id")
         mt_str = data.get("mt_str")
 
-        problem_desc = message.text
+        problem_desc = (message.text or message.caption or "").strip() # фото без подписи — описания нет
         if len(problem_desc) < 6:
             raise Exception("❌ Слишком короткое описание проблемы. Минимум 6 символов")
         

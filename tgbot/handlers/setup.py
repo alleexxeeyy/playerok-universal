@@ -253,6 +253,17 @@ async def handler_setup_proxy(message: types.Message, state: FSMContext):
     await _next_step(message, state, "proxy")
 
 
+@router.message(StateFilter(states.SetupStates), ~F.text) # текст (и /restart) разбирают хендлеры шагов
+async def handler_setup_wrong_input(message: types.Message, state: FSMContext):
+    # стикер или фото вместо текста на шаге настройки — повторяем вопрос, а не проваливаемся в «бот уже запущен»
+    current = await state.get_state()
+    if current == states.SetupStates.waiting_for_user_agent.state:
+        return await ask_user_agent(message, state, error="❌ Отправьте User Agent текстом")
+    if current == states.SetupStates.waiting_for_proxy.state:
+        return await ask_proxy(message, state, error="❌ Отправьте прокси текстом")
+    await render_setup(message, state)
+
+
 @router.message(StateFilter(None))
 async def handler_setup_any(message: types.Message, state: FSMContext):
     if message.text and message.text.startswith("/restart"):

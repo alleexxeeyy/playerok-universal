@@ -4,7 +4,15 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from settings import Settings as sett
 
+from core.text import item_hash
 from .. import callback_datas as calls
+
+
+def command_page_cb(command: str) -> str:
+    commands = list(sett.get("custom_commands").keys())
+    if command in commands:
+        return calls.CustomCommandPage(index=commands.index(command), h=item_hash(command)).pack()
+    return calls.CustomCommandsPagination(page=0).pack()
 
 
 def comms_text():
@@ -30,9 +38,9 @@ def comms_kb(page=0):
     start_offset = page * items_per_page
     end_offset = start_offset + items_per_page
 
-    for command in list(custom_commands.keys())[start_offset:end_offset]:
+    for i, command in enumerate(list(custom_commands.keys())[start_offset:end_offset], start=start_offset):
         command_text = "\n".join(custom_commands[command])
-        rows.append([InlineKeyboardButton(text=f'{command} → {command_text}', callback_data=calls.CustomCommandPage(command=command).pack())])
+        rows.append([InlineKeyboardButton(text=f'{command} → {command_text}', callback_data=calls.CustomCommandPage(index=i, h=item_hash(command)).pack())])
         
 
     if total_pages > 1:

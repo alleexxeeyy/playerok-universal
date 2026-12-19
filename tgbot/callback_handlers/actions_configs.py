@@ -108,7 +108,8 @@ async def send_export(callback: CallbackQuery, state: FSMContext, path: str):
         state=state,
         message=callback.message,
         text=templ.configs_text(),
-        reply_markup=templ.configs_kb()
+        reply_markup=templ.configs_kb(),
+        callback=callback
     )
 
 
@@ -123,7 +124,8 @@ async def run_export(callback: CallbackQuery, state: FSMContext, make_path: call
             state=state,
             message=callback.message,
             text=templ.configs_float_text(e),
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="configs").pack())
+            reply_markup=templ.back_kb(calls.MenuNavigation(to="configs").pack()),
+            callback=callback
         )
     finally:
         clear_export_dir(user_id)

@@ -71,16 +71,6 @@ def new_release_kb():
     return kb
 
 
-def new_sign_text(user):
-    username = "@" + user.username.replace("@", "")
-    txt = textwrap.dedent(f"""
-        <b>🔑 Новая авторизация</b>
-
-        Пользователь <b>{username}</b> только что авторизовался в боте
-        
-        ❗ <b>Если это были не Вы</b>, как можно скорее перейдите в раздел <b>«🔑 Авторизации»</b> в меню бота и удалите этого пользователя, а после смените пароль от Telegram бота
-    """)
-    return txt
 
 
 def do_action_text(placeholder: str):
@@ -129,7 +119,10 @@ def log_new_deal_kb(chat_id: str, deal_id: str):
         InlineKeyboardButton(text="💬 Диалог", callback_data=calls.ChatPage(id=chat_id).pack()),
         InlineKeyboardButton(text="📋 Сделка", callback_data=calls.DealPage(id=deal_id).pack())
         ],
-        [InlineKeyboardButton(text="🚫 В ЧС", callback_data=calls.RememberChatId(id=chat_id, do="blacklist").pack())],
+        [
+        InlineKeyboardButton(text="🚫 В ЧС", callback_data=calls.RememberChatId(id=chat_id, do="blacklist").pack()),
+        InlineKeyboardButton(text="⚠️ Проблема", callback_data=calls.RememberDealId(de_id=deal_id, do="problem").pack())
+        ],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="destroy")]
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -163,7 +156,10 @@ def log_item_kb(item_id: str):
 
 
 def log_deal_kb(deal_id: str, chat_id: str | None = None):
-    rows = [[InlineKeyboardButton(text="📋 Сделка", callback_data=calls.DealPage(id=deal_id).pack())]]
+    rows = [[
+        InlineKeyboardButton(text="📋 Сделка", callback_data=calls.DealPage(id=deal_id).pack()),
+        InlineKeyboardButton(text="⚠️ Проблема", callback_data=calls.RememberDealId(de_id=deal_id, do="problem").pack())
+    ]]
     if chat_id:
         rows.append([InlineKeyboardButton(text="🚫 В ЧС", callback_data=calls.RememberChatId(id=chat_id, do="blacklist").pack())])
     rows.append([InlineKeyboardButton(text="❌ Закрыть", callback_data="destroy")])
@@ -179,7 +175,10 @@ def log_blacklisted_deal_kb(chat_id: str, deal_id: str, refunded: bool = False):
         InlineKeyboardButton(text="💬 Диалог", callback_data=calls.ChatPage(id=chat_id).pack()),
         InlineKeyboardButton(text="📋 Сделка", callback_data=calls.DealPage(id=deal_id).pack())
     ])
-    rows.append([InlineKeyboardButton(text="🗑️ Убрать из ЧС", callback_data=calls.RememberChatId(id=chat_id, do="blacklist").pack())])
+    rows.append([
+        InlineKeyboardButton(text="🗑️ Убрать из ЧС", callback_data=calls.RememberChatId(id=chat_id, do="blacklist").pack()),
+        InlineKeyboardButton(text="⚠️ Проблема", callback_data=calls.RememberDealId(de_id=deal_id, do="problem").pack())
+    ])
     rows.append([InlineKeyboardButton(text="❌ Закрыть", callback_data="destroy")])
     kb = InlineKeyboardMarkup(inline_keyboard=rows)
     return kb

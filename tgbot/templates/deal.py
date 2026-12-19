@@ -18,7 +18,8 @@ def deal_text(deal: ItemDeal):
     username += " (Вы)" if deal.user.id == acc.id else ""
 
     item_name = deal.item.name
-    item_image = deal.item.attachments[0].url
+    item_image = deal.item.attachments[0].url if deal.item.attachments else None
+    image_link = f' <a href="{esc(item_image)}">(Изображение)</a>' if item_image else ""
     item_price = deal.item.price
 
     status_sym, status_str = "❔", "Неизвестен"
@@ -48,8 +49,8 @@ def deal_text(deal: ItemDeal):
     
     problem = ""
     if deal.has_problem and deal.status_description:
-        title, text = deal.status_description.split("\n\n")
-        status_desc_str = f"<b>{esc(title)}</b>\n{esc(text)}"
+        title, _, text = deal.status_description.partition("\n\n") # блоков бывает не ровно два
+        status_desc_str = f"<b>{esc(title)}</b>\n{esc(text)}" if text else esc(title)
         problem = f"\n\n<b>🤬 Проблема:</b> <blockquote>{status_desc_str}</blockquote>"
 
     iso_dt = deal.created_at
@@ -62,7 +63,7 @@ def deal_text(deal: ItemDeal):
     txt = textwrap.dedent(f"""
         <b>📄📋 Страница сделки</b>
         \n<b>👤 Покупатель:</b> {esc(username)}\n<b>🏷️ Статус:</b> {status_str}
-        \n<b>🛍️ Товар:</b> {esc(item_name)} <a href="{esc(item_image)}">(Изображение)</a>\n<b>💰 Цена:</b> {item_price}₽ {problem}
+        \n<b>🛍️ Товар:</b> {esc(item_name)}{image_link}\n<b>💰 Цена:</b> {item_price}₽ {problem}
         \n{data_str}
         \n<b>📅 Дата создания:</b> {date}
     """)

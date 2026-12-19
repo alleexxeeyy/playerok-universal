@@ -70,7 +70,8 @@ async def callback_confirm_bump_items(callback: CallbackQuery, state: FSMContext
             f"\n\n<blockquote>⚠️ Будут подняты <b>{scope}</b> — сразу и без учёта позиции, "
             "даже если товар уже в топе. За каждое поднятие списываются деньги.</blockquote>"
         ),
-        reply_markup=templ.confirm_kb("bump_items", calls.MenuNavigation(to="bump").pack())
+        reply_markup=templ.confirm_kb("bump_items", calls.MenuNavigation(to="bump").pack()),
+        callback=callback
     )
 
 
@@ -81,7 +82,8 @@ async def callback_confirm_withdrawal(callback: CallbackQuery, state: FSMContext
         state=state,
         message=callback.message, 
         text=templ.withdrawal_float_text("✔️ Подтвердите <b>вывод средств</b>:"), 
-        reply_markup=templ.confirm_kb("request_withdrawal", calls.MenuNavigation(to="withdrawal").pack())
+        reply_markup=templ.confirm_kb("request_withdrawal", calls.MenuNavigation(to="withdrawal").pack()),
+        callback=callback
     )
 
 
@@ -113,7 +115,8 @@ async def callback_confirm_publish_item(callback: CallbackQuery, callback_data: 
             reply_markup=templ.confirm_kb(
                 confirm_cb=calls.PublishItem(id=item.id).pack(), 
                 cancel_cb=calls.ItemPage(id=item.id).pack()
-            )
+            ),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
@@ -161,7 +164,8 @@ async def callback_confirm_raise_item(callback: CallbackQuery, state: FSMContext
             reply_markup=templ.confirm_kb(
                 calls.IncreaseItemPriority(id=item.id).pack(), 
                 calls.ItemPage(id=item.id).pack()
-            )
+            ),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(
@@ -190,7 +194,8 @@ async def callback_confirm_delete_item(callback: CallbackQuery, state: FSMContex
             reply_markup=templ.confirm_kb(
                 confirm_cb=calls.DeleteItem(id=item.id).pack(), 
                 cancel_cb=calls.ItemPage(id=item.id).pack()
-            )
+            ),
+            callback=callback
         )
     except Exception as e:
         await throw_float_message(

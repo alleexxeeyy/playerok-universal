@@ -7,6 +7,7 @@ from aiogram.types import BotCommand, InlineKeyboardMarkup
 from aiogram.client.session.aiohttp import AiohttpSession
 
 import asyncio
+import time
 import textwrap
 import logging
 
@@ -16,6 +17,7 @@ from core.handlers import call_bot_event
 from core.notify import get_connection
 from core import access
 from core.proxy import parse_proxy, mask_proxy, proxy_url
+from core.text import safe_error
 from utils import normalize_custom_api_url
 
 from . import router as main_router, denied_router, groups_router, module_router
@@ -168,11 +170,23 @@ class TelegramBot:
             logger.info(started)
 
         drop_updates = True # старые апдейты сбрасываем только при запуске, а не при перезапуске поллинга
+        delay = 0
         while True:
-            await self.bot.delete_webhook(drop_pending_updates=drop_updates)
-            drop_updates = False
-            try: await self.dp.start_polling(self.bot, skip_updates=True, handle_signals=False)
-            except: pass
+            # поллинг перезапускают (refresh_polling) или он падает от сети — штатная остановка (CancelledError) выходит из цикла
+            started = time.monotonic()
+            try:
+                await self.bot.delete_webhook(drop_pending_updates=drop_updates)
+                drop_updates = False
+                await self.dp.start_polling(self.bot, skip_updates=True, handle_signals=False)
+                delay = 0
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                if time.monotonic() - started > 60: # перед сбоем долго работал — начинаем ожидание заново
+                    delay = 0
+                delay = min(max(delay * 2, 5), 60) # Telegram недоступен — не крутим пустой цикл, ждём всё дольше
+                logger.warning(f"Telegram-бот потерял связь: {safe_error(e)}. Переподключаюсь через {delay} сек.")
+                await asyncio.sleep(delay)
 
     async def call_seller(self, username: str, chat_id: int | str):
         await broadcast(self.bot, access.get_signed_users(), templ.call_seller_text(username, chat_id), templ.call_seller_kb(chat_id))

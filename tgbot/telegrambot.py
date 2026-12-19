@@ -209,14 +209,14 @@ class TelegramBot:
     async def call_seller(self, username: str, chat_id: int | str):
         await broadcast(self.bot, access.get_signed_users(), templ.call_seller_text(username, chat_id), templ.call_seller_kb(chat_id))
         
-    async def log_event(self, text: str, kb: InlineKeyboardMarkup | None = None):
+    async def log_event(self, text: str, kb: InlineKeyboardMarkup | None = None) -> int:
         chat_id = sett.get("config")["playerok"]["notifications"]["chat_id"]
         if not chat_id:
-            await broadcast(self.bot, access.get_signed_users(), text, kb)
+            return await broadcast(self.bot, access.get_signed_users(), text, kb)
         elif access.is_signed_chat(chat_id): # участники доверенной группы сами жмут кнопки уведомлений
-            await broadcast(self.bot, [chat_id], text, kb)
+            return await broadcast(self.bot, [chat_id], text, kb)
         else:
-            await broadcast(
+            return await broadcast(
                 self.bot, [chat_id],
                 f'{text}\n<span class="tg-spoiler">Переключите чат логов на чат с ботом, чтобы отображалось меню с действиями</span>'
             )

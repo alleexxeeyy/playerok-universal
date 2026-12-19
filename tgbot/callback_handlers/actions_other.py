@@ -1930,11 +1930,14 @@ async def callback_install_update(callback: CallbackQuery, state: FSMContext):
         from core.utils import restart
         from core.bootreport import set_marker
 
-        bytes = download_update(latest_release)
+        if not latest_release:
+            raise Exception("❌ Не удалось узнать последнюю версию — GitHub не ответил. Попробуйте позже")
+        # скачивание и распаковка — в отдельном потоке, иначе ТГ-бот замирает на всё время загрузки
+        bytes = await asyncio.to_thread(download_update, latest_release)
         if not bytes:
             return
         
-        if install_update(latest_release, bytes):
+        if await asyncio.to_thread(install_update, latest_release, bytes):
             await throw_float_message(
                 state=state,
                 message=mess,

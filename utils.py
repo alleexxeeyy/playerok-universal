@@ -22,6 +22,8 @@ from playerokapi.exceptions import BotCheckDetectedException, UnauthorizedError,
 
 from settings import Settings as sett
 from core.storage import store
+from core.proxy import is_proxy_valid, normalize_proxy, mask_proxy, mask_host, parse_proxy, requests_proxies
+from core.text import mask_secrets
 from data import Data as data
 
 
@@ -228,32 +230,9 @@ def is_user_agent_valid(ua: str) -> bool:
     return all(c in allowed_chars for c in ua)
 
 
-def is_proxy_valid(proxy: str) -> bool:
-    ip_pattern = r'(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)'
-    pattern_ip_port = re.compile(
-        rf'^{ip_pattern}\.{ip_pattern}\.{ip_pattern}\.{ip_pattern}:(\d+)$'
-    )
-    pattern_auth_ip_port = re.compile(
-        rf'^[^:@]+:[^:@]+@{ip_pattern}\.{ip_pattern}\.{ip_pattern}\.{ip_pattern}:(\d+)$'
-    )
-    match = pattern_ip_port.match(proxy)
-    if match:
-        port = int(match.group(1))
-        return 1 <= port <= 65535
-    match = pattern_auth_ip_port.match(proxy)
-    if match:
-        port = int(match.group(1))
-        return 1 <= port <= 65535
-    return False
-
-
 def is_proxy_working(proxy: str, test_url="https://playerok.com", timeout=30) -> bool:
-    proxies = {
-        "http": f"http://{proxy}",
-        "https": f"http://{proxy}"
-    }
     try:
-        response = requests.get(test_url, proxies=proxies, timeout=timeout)
+        response = requests.get(test_url, proxies=requests_proxies(proxy), timeout=timeout)
         return response.status_code < 404
     except Exception:
         return False
@@ -287,17 +266,9 @@ def is_custom_api_url_working(cust_api_url: str) -> bool:
         token = config["telegram"]["api"]["token"]
         proxy = config["telegram"]["api"]["proxy"]
 
-        if proxy:
-            proxies = {
-                "http": f"http://{proxy}",
-                "https": f"http://{proxy}",
-            }
-        else:
-            proxies = None
-
         response = requests.get(
             f"{normalize_custom_api_url(cust_api_url)}/bot{token}/getMe",
-            proxies=proxies,
+            proxies=requests_proxies(proxy),
             timeout=30
         )
 
@@ -649,14 +620,6 @@ NOT_CONFIGURED_EXIT_DELAY = 60
 _console_queue: queue.Queue | None = None
 
 
-def normalize_proxy(proxy: str) -> str:
-    proxy = (proxy or "").strip()
-    if proxy.count(":") == 3 and "@" not in proxy:
-        ip, port, user, passwd = proxy.split(":")
-        proxy = f"{user}:{passwd}@{ip}:{port}"
-    return proxy
-
-
 def check_cookies(str_cookies: str) -> bool:
     if not is_cookies_valid(str_cookies):
         return False
@@ -740,7 +703,7 @@ def create_pl_account() -> Account:
         cookies=api["cookies"],
         user_agent=api["user_agent"],
         requests_timeout=api["requests_timeout"],
-        proxy=api["proxy"] or None,
+        proxy=normalize_proxy(api["proxy"]) or None,
         on_cookies_update=_on_legacy_cookies_update,
         on_session_ended=notify_pl_session_ended
     )
@@ -759,15 +722,6 @@ def _on_legacy_cookies_update(cookies: dict[str, str]):
     if PlayerokBot.client is not None:
         try: PlayerokBot.client.update_cookies(cookies)
         except Exception as e: logger.debug(f"Не удалось передать куки клиенту 2.0: {e}")
-
-
-def mask_proxy(proxy: str) -> str:
-    if not proxy:
-        return ""
-    address = proxy.split("@")[-1]
-    ip, _, port = address.partition(":")
-    parts = ip.split(".")
-    return ".".join(parts[:2] + ["*"] * len(parts[2:])) + (f":{port}" if port else "")
 
 
 def probe_telegram(token: str, proxy: str = "", custom_api_url: str = "", timeout: int = 15) -> tuple[str, str | None]:
@@ -1038,7 +992,7 @@ def _run_with_timeout(func, timeout: float):
 
 def is_proxy_alive(proxy: str, url: str = "https://playerok.com", timeout: int = 15) -> bool:
     try:
-        requests.get(url, proxies={"http": f"http://{proxy}", "https": f"http://{proxy}"}, timeout=(10, timeout))
+        requests.get(url, proxies=requests_proxies(proxy), timeout=(10, timeout))
         return True # любой ответ сайта — значит прокси жив, даже если сам Playerok отдал 5xx
     except Exception:
         return False
@@ -1074,12 +1028,14 @@ def diagnose_playerok() -> dict | None:
         return {"code": "server", "text": f"Playerok временно не отвечает (ошибка {e.status_code})", "transient": True}
     except Exception as e:
         reason = str(e).strip()
-        if api["proxy"]: # в тексте ошибки бывает адрес прокси, иногда вместе с логином и паролем
-            host = api["proxy"].split("@")[-1].split(":")[0]
-            reason = reason.replace(api["proxy"], mask_proxy(api["proxy"]))
-            if "@" in api["proxy"]:
-                reason = reason.replace(api["proxy"].split("@")[0], "***")
-            reason = reason.replace(host, mask_proxy(host))
+        proxy = parse_proxy(api["proxy"])
+        if proxy: # в тексте ошибки бывает адрес прокси, иногда вместе с логином и паролем
+            if proxy.user:
+                reason = reason.replace(f"{proxy.user}:{proxy.password}", "***")
+            reason = reason.replace(proxy.host, mask_host(proxy.host))
+        elif api["proxy"].strip(): # формат не разобрали (socks и т.п.) — строку прокси целиком не показываем
+            reason = reason.replace(api["proxy"].strip(), "***")
+        reason = mask_secrets(reason)
         reason = escape(reason[:200]) or type(e).__name__
         return {"code": "network", "text": f"Не удалось подключиться к Playerok: {reason}", "transient": True}
 

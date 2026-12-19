@@ -17,6 +17,7 @@ colorlog==6.9.0
 rich>=13.7,<16
 beautifulsoup4==4.12.3
 setuptools==75.8.0
+packaging>=21
 tqdm==4.67.1
 pytz==2025.2
 rarfile==4.2

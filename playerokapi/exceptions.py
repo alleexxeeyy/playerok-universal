@@ -71,11 +71,16 @@ class RequestSendingError(Exception):
 
     :param error: Текст ошибки.
     :type error: `str`
+
+    :param maybe_sent: Запрос мог дойти до Playerok (например, ответ не пришёл за отведённое время).
+        Мутацию в таком случае повторно не отправляют, чтобы она не выполнилась дважды.
+    :type maybe_sent: `bool`
     """
 
-    def __init__(self, url: str, error: str):
+    def __init__(self, url: str, error: str, maybe_sent: bool = False):
         self.url = url
         self.error = error
+        self.maybe_sent = maybe_sent
 
     def __str__(self):
         msg = (

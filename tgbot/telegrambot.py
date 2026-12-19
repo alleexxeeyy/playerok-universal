@@ -15,6 +15,7 @@ from core.modules import get_modules
 from core.handlers import call_bot_event
 from core.notify import get_connection
 from core import access
+from core.proxy import parse_proxy, mask_proxy, proxy_url
 from utils import normalize_custom_api_url
 
 from . import router as main_router, denied_router, groups_router, module_router
@@ -53,7 +54,7 @@ class TelegramBot:
         self.custom_api_url = connection["custom_api_url"]
 
         if self.proxy:
-            session = AiohttpSession(proxy=f"http://{self.proxy}")
+            session = AiohttpSession(proxy=proxy_url(self.proxy))
         else:
             session = None
 
@@ -158,16 +159,10 @@ class TelegramBot:
         if self.proxy:
             from core.console import log_panel
 
-            if "@" in self.proxy:
-                user, password = self.proxy.split("@")[0].split(":")
-                ip, port = self.proxy.split("@")[1].split(":")
-            else:
-                user, password = None, None
-                ip, port = self.proxy.split(":")
-            ip = ".".join([("*" * len(nums)) if i >= 3 else nums for i, nums in enumerate(ip.split("."), start=1)])
-            rows = [("IP", f"{ip}:{port[:3]}**")]
-            if user:
-                rows.append(("Юзер", f"{user[:3]}*****"))
+            proxy = parse_proxy(self.proxy)
+            rows = [("Адрес", mask_proxy(self.proxy))]
+            if proxy and proxy.user:
+                rows.append(("Юзер", f"{proxy.user[:3]}*****"))
             log_panel(logger, "🌐 Прокси для Telegram", rows, message=started, color="bright_blue", width=64)
         else:
             logger.info(started)

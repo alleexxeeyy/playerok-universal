@@ -1,5 +1,13 @@
 import os
 import sys
+
+import bootstrap # до сторонних библиотек: после обновления или на свежей установке их может ещё не быть
+if __name__ == "__main__" and not bootstrap.ensure_requirements():
+    if sys.stdin and sys.stdin.isatty():
+        try: input("Нажмите Enter, чтобы закрыть окно...")
+        except Exception: pass
+    sys.exit(1)
+
 import asyncio
 import traceback
 from threading import Thread
@@ -10,7 +18,6 @@ from __init__ import ACCENT_COLOR, VERSION
 from core.utils import (
     set_title, 
     setup_logger, 
-    install_requirements, 
     patch_requests, 
     init_main_loop, 
     acquire_instance_lock
@@ -102,7 +109,6 @@ if __name__ == "__main__":
         sys.exit(1)
 
     try:
-        install_requirements("requirements.txt") # установка недостающих зависимостей, если таковые есть
         patch_requests()
         setup_logger()
         bootreport.start_capture()

@@ -11,6 +11,7 @@ from html import escape
 import shutil
 import copy
 import traceback
+from collections import deque
 from colorama import Fore
 
 from playerokapi.account import Account
@@ -48,6 +49,7 @@ from core.handlers import (
 )
 from core.blacklist import is_blacklisted, get_blacklist_entry
 from core.text import esc, safe_error, render_template
+from core.proxy import parse_proxy, mask_proxy
 from settings import DATA, Settings as sett
 from logging import getLogger
 from data import Data as data, SYSTEM_DATA, SCHEDULE
@@ -96,6 +98,28 @@ def get_playerok_bot() -> PlayerokBot | None:
         return getattr(PlayerokBot, "instance")
 
 
+SENT_LOOKBACK = 300 # с запасом на часы ПК, которые расходятся с часами Playerok
+
+
+def _maybe_delivered(e: Exception) -> bool:
+    if isinstance(e, RequestPlayerokError): # Playerok ответил ошибкой — сообщение не создано
+        return False
+    if isinstance(e, RequestSendingError):
+        return e.maybe_sent
+    if isinstance(e, RequestFailedError):
+        return e.status_code != 429 # 429 — Playerok отказал, не выполнив
+    return True
+
+
+def _norm_text(text: str | None) -> str:
+    return "\n".join(line.rstrip() for line in (text or "").replace("\r\n", "\n").strip().split("\n"))
+
+
+def _iso_timestamp(value) -> float | None:
+    try: return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError): return None
+
+
 class PlayerokBot:
     client = None
     """ Асинхронный клиент PlayerokAPI 2.0 (`playerokapi.Client`). \n\n_Есть при движке v2, когда бот запущен_ """
@@ -132,6 +156,7 @@ class PlayerokBot:
             # ручной запуск из Telegram и фоновый цикл не должны поднимать и выводить одновременно
             self._bump_run_lock = Lock()
             self._withdrawal_run_lock = Lock()
+            self._sent_ids: dict[str, deque] = {} # id своих сообщений по чатам — чтобы не принять старое за только что отправленное
 
         self.account = self.playerok_account = create_pl_account().get()
 
@@ -252,7 +277,10 @@ class PlayerokBot:
             mark_chat_as_read = bool(config["read_chat"])
 
         err = "Не удалось отправить сообщение"
-        for _ in range(max_attempts):
+        started = time.time()
+        for attempt in range(max_attempts):
+            if attempt:
+                time.sleep(1)
             try:
                 mess = self.account.send_message(
                     chat_id=chat_id, 
@@ -261,9 +289,22 @@ class PlayerokBot:
                     mark_chat_as_read=mark_chat_as_read
                 )
                 
+                self._remember_sent(chat_id, mess)
                 return mess
+            except (UnauthorizedError, BotCheckDetectedException) as e:
+                err = e # Playerok не пускает — повтор ничего не изменит
+                break
             except Exception as e:
                 err = e
+                if not _maybe_delivered(e):
+                    continue
+                # ответ не пришёл, но сообщение могло дойти — сначала смотрим чат, чтобы не отправить его дважды
+                time.sleep(2) # Playerok показывает новое сообщение в чате не мгновенно
+                sent = self._find_sent_message(chat_id, text, images, started)
+                if sent is not None:
+                    logger.debug(f"Сообщение в чат {chat_id} дошло, хотя Playerok не ответил: {safe_error(e)}")
+                    self._remember_sent(chat_id, sent)
+                    return sent
         
         msg = ""
         if text: 
@@ -275,6 +316,31 @@ class PlayerokBot:
             f"{Fore.LIGHTRED_EX}Ошибка при отправке сообщения «{msg}» "
             f"{Fore.LIGHTRED_EX}в чат {chat_id}{Fore.LIGHTRED_EX}: {Fore.WHITE}{err}"
         )
+
+    def _remember_sent(self, chat_id: str, message):
+        if message is None or not getattr(message, "id", None):
+            return
+        self._sent_ids.setdefault(chat_id, deque(maxlen=30)).append(message.id)
+
+    def _find_sent_message(self, chat_id: str, text: str | None, images: list, started: float) -> ChatMessage | None:
+        try:
+            messages = self.account.get_chat_messages(chat_id, 10).messages
+        except Exception as e:
+            logger.debug(f"Не удалось проверить, дошло ли сообщение в чат {chat_id}: {safe_error(e)}")
+            return None
+        known = set(self._sent_ids.get(chat_id, ()))
+        want = _norm_text(text)
+        for msg in messages or []:
+            if not msg.user or msg.user.id != self.account.id or msg.id in known:
+                continue
+            created = _iso_timestamp(msg.created_at)
+            if created is None or created < started - SENT_LOOKBACK: # время не разобрали — не рискуем потерять сообщение
+                continue
+            if want and _norm_text(msg.text) == want:
+                return msg
+            if not want and images and msg.images:
+                return msg
+        return None
 
     async def send_message_async(self, chat_id: str, text: str | None = None, images: list[str | bytes] | None = None,
                                  mark_chat_as_read: bool = None, exclude_watermark: bool = False):
@@ -297,7 +363,9 @@ class PlayerokBot:
         if mark_chat_as_read is None:
             mark_chat_as_read = bool(config["read_chat"])
         try:
-            return await self.call(self.client.send_message(chat_id, text, images, mark_chat_as_read))
+            mess = await self.call(self.client.send_message(chat_id, text, images, mark_chat_as_read))
+            self._remember_sent(chat_id, mess)
+            return mess
         except Exception as e:
             preview = (text or "").replace("\n", " ").strip() + (f", Изображения ({len(images)})" if images else "")
             logger.error(
@@ -1713,15 +1781,10 @@ class PlayerokBot:
         rows.append(("Активные покупки", profile.stats.deals.incoming.total - profile.stats.deals.incoming.finished))
 
         proxy = sett.get("config")["playerok"]["api"]["proxy"]
-        if proxy:
-            if "@" in proxy:
-                user, password = proxy.split("@")[0].split(":")
-                ip, port = proxy.split("@")[1].split(":")
-            else:
-                user, password = None, None
-                ip, port = proxy.split(":")
-            ip = ".".join([("*" * len(nums)) if i >= 3 else nums for i, nums in enumerate(ip.split("."), start=1)])
-            rows.append(("Прокси", f"{ip}:{port[:3]}**" + (f" {Fore.LIGHTBLACK_EX}· юзер {Fore.RESET}{user[:3]}*****" if user else "")))
+        if proxy: # формат прокси не всегда стандартный — показываем как можем, но запуск из-за этого не роняем
+            parsed = parse_proxy(proxy)
+            user = parsed.user if parsed else ""
+            rows.append(("Прокси", mask_proxy(proxy) + (f" {Fore.LIGHTBLACK_EX}· юзер {Fore.RESET}{user[:3]}*****" if user else "")))
 
         log_panel(logger, "👤 Аккаунт Playerok", rows, message=f"{Fore.YELLOW}Playerok бот запущен и активен")
 

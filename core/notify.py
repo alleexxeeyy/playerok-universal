@@ -5,6 +5,7 @@ import requests
 from logging import getLogger
 
 from settings import Settings as sett
+from core.proxy import requests_proxies
 
 
 logger = getLogger("universal.notify")
@@ -36,7 +37,7 @@ def api_base(custom_api_url: str) -> str:
 
 
 def proxies(proxy: str) -> dict | None:
-    return {"http": f"http://{proxy}", "https": f"http://{proxy}"} if proxy else None
+    return requests_proxies(proxy)
 
 
 def _dump_kb(kb) -> str | None:

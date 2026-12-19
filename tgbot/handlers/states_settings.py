@@ -1,3 +1,4 @@
+import asyncio
 import os
 import traceback
 from html import escape
@@ -41,6 +42,7 @@ from utils import (
     is_user_agent_valid,
     is_proxy_valid,
     is_proxy_working,
+    normalize_proxy,
     is_url_valid,
     is_custom_api_url_working,
     normalize_custom_api_url
@@ -156,13 +158,13 @@ async def handler_waiting_for_pl_proxy(message: types.Message, state: FSMContext
     try:
         await state.set_state(None)
         
-        proxy = message.text
+        proxy = normalize_proxy(message.text)
         
         if len(proxy) <= 3:
             raise Exception("❌ Слишком короткое значение")
         if not is_proxy_valid(proxy):
-            raise Exception("❌ Неверный формат прокси. Правильный формат: user:pass@ip:port или ip:port")
-        if not is_proxy_working(proxy):
+            raise Exception("❌ Неверный формат прокси. Правильный формат: user:pass@ip:port, ip:port:user:pass или ip:port")
+        if not await asyncio.to_thread(is_proxy_working, proxy):
             raise Exception("❌ Указанный вами прокси не работает. Нет подключения к playerok.com")
 
         with sett.edit("config") as config:
@@ -188,13 +190,13 @@ async def handler_waiting_for_tg_proxy(message: types.Message, state: FSMContext
     try:
         await state.set_state(None)
         
-        proxy = message.text
+        proxy = normalize_proxy(message.text)
         
         if len(proxy) <= 3:
             raise Exception("❌ Слишком короткое значение")
         if not is_proxy_valid(proxy):
-            raise Exception("❌ Неверный формат прокси. Правильный формат: user:pass@ip:port или ip:port")
-        if not is_proxy_working(proxy, "https://api.telegram.org/"):
+            raise Exception("❌ Неверный формат прокси. Правильный формат: user:pass@ip:port, ip:port:user:pass или ip:port")
+        if not await asyncio.to_thread(is_proxy_working, proxy, "https://api.telegram.org/"):
             raise Exception("❌ Указанный вами прокси не работает. Нет подключения к api.telegram.org")
 
         with sett.edit("config") as config:

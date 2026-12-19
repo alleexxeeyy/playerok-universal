@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from colorama import Fore
 
 from core import gate
+from core.proxy import normalize_proxy
 from core import handlers as core_handlers
 from settings import Settings as sett
 
@@ -151,7 +152,7 @@ class PlayerokRuntime:
         client = Client(
             cookies=api["cookies"],
             user_agent=api["user_agent"] or None,
-            proxy=api["proxy"] or None,
+            proxy=normalize_proxy(api["proxy"]) or None,
             timeout=api["requests_timeout"] or 30,
             request_gate=gate.get_request_gate(),
             on_cookies_update=on_cookies_update,

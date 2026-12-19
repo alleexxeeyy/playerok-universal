@@ -27,6 +27,7 @@ from .misc import (
     PERSISTED_QUERIES, 
     QUERIES
 )
+from ._http import _is_not_sent
 
 
 logger = getLogger("playerokapi")
@@ -506,6 +507,9 @@ class Account:
         }
         headers = {k: v for k, v in _headers.items() if k not in headers.keys()}
 
+        # viewer — чтение, а пометить чат прочитанным дважды безвредно: их повторяем и после таймаута
+        idempotent = method == "get" or (isinstance(payload, dict) and payload.get("operationName") in ("viewer", "markChatAsRead"))
+
         def make_req():
             err = ""
 
@@ -539,8 +543,11 @@ class Account:
                 except Exception as e:
                     err = str(e).strip() or traceback.format_exc()
                     logger.debug(f"Ошибка при отправке запроса: {err}")
-                    logger.debug("Обновляю клиентов и отправляю запрос повторно...")
                     self._refresh_clients()
+                    if not idempotent and not _is_not_sent(e):
+                        # мутация могла дойти до Playerok — повтор выполнил бы её второй раз (сообщение, подтверждение сделки)
+                        raise RequestSendingError(url, err, maybe_sent=True)
+                    logger.debug("Обновляю клиентов и отправляю запрос повторно...")
                 
             raise RequestSendingError(url, err)
 

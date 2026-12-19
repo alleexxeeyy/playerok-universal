@@ -1,16 +1,11 @@
 import os
-import importlib
 import re
 import sys
 import ctypes
 import hashlib
 import tempfile
 import logging
-import pkg_resources
-import subprocess
-import shlex
 import curl_cffi
-import random
 import time
 import asyncio
 from threading import Thread, Event
@@ -208,27 +203,6 @@ def setup_logger(log_file: str = "logs/latest.log"):
     return logger
     
 
-def is_package_installed(requirement_string: str) -> bool:
-    """
-    Проверяет, установлена ли библиотека.
-
-    :param requirement_string: Строка пакета из файла зависимостей.
-    :type requirement_string: str
-    """
-    
-    try:
-        parts = shlex.split(requirement_string)
-        if not parts:
-            return True
-
-        requirement = parts[0]
-        pkg_resources.require(requirement)
-
-        return True
-    except:
-        return False
-
-
 def install_requirements(requirements_path: str, timeout: int = None):
     """
     Устанавливает зависимости из файла.
@@ -237,75 +211,60 @@ def install_requirements(requirements_path: str, timeout: int = None):
     :type requirements_path: str
     """
     
+    import bootstrap
     try:
-        if not os.path.exists(requirements_path):
-            return
-
-        with open(requirements_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-
-        for line in lines:
-            line = line.strip()
-            if not line or line.startswith("#") or line.startswith("-"):
-                continue
-
-            parts = shlex.split(line)
-            if not parts:
-                continue
-
-            pkg_name = parts[0]
-            extra_args = parts[1:]
-
-            if not is_package_installed(pkg_name):
-                subprocess.check_call([
-                    sys.executable, "-m", "pip", "install", "-r", requirements_path
-                ], timeout=timeout)
-                importlib.invalidate_caches() # иначе только что поставленный пакет может не найтись в этом же процессе
-                return
+        bootstrap.install_requirements(requirements_path, timeout or bootstrap.PIP_TIMEOUT)
     except Exception as e:
         logger.error(f"Не удалось установить зависимости из файла \"{requirements_path}\": {e}")
 
 
+def is_package_installed(requirement_string: str) -> bool:
+    import bootstrap
+    return bootstrap.requirement_problem(requirement_string) is None
+
+
+RETRY_STATUSES = {
+    429: "Too Many Requests",
+    502: "Bad Gateway",
+    503: "Service Unavailable"
+}
+REQUEST_ATTEMPTS = 6
+MAX_RETRY_SLEEP = 180 # дольше общий шлюз не держим: пусть вызывающий код получит 429 и решит сам
+
+
 def patch_requests():
+    from playerokapi._http import _rate_limit_delay
+
     _orig_request = curl_cffi.Session.request
+    if getattr(_orig_request, "_universal_retry", False):
+        return
 
     def _request(self, method, url, **kwargs):  # type: ignore
-        for attempt in range(6):
+        # повтор только по статусу ответа: «Service Unavailable» в описании товара — обычный ответ 200
+        mutation = str(method).upper() not in ("GET", "HEAD", "OPTIONS")
+        slept = 0.0
+        for attempt in range(REQUEST_ATTEMPTS):
             resp = _orig_request(self, method, url, **kwargs)
-            text_head = (resp.text or "")[:1200]
-            statuses = {
-                429: "Too Many Requests",
-                502: "Bad Gateway",
-                503: "Service Unavailable"
-            }
+            err = RETRY_STATUSES.get(resp.status_code)
+            if not err or (mutation and resp.status_code != 429): # после 502/503 мутация могла выполниться — второй раз не шлём
+                return resp
 
-            for st_code in statuses.keys():
-                if resp.status_code == st_code:
-                    err = st_code
-                    break
-            else:
-                for st in statuses.values():
-                    if st.lower() in text_head.lower():
-                        err = st
-                        break
-                else:
-                    return resp
-            
-            retry_hdr = resp.headers.get("Retry-After")
-            try: delay = float(retry_hdr) if retry_hdr else min(120.0, 5.0 * (2 ** attempt))
-            except: delay = min(120.0, 5.0 * (2 ** attempt))
-            
-            logger.debug(f"{url} — {err}. Пробую отправить запрос снова через {delay} сек.")
-            delay += random.uniform(0.2, 0.8)  # небольшой джиттер
+            delay = _rate_limit_delay(resp, attempt)
             if "playerok.com" in str(url):
                 try:
                     from core.gate import pause_requests
                     pause_requests(delay) # новый клиент 2.0 тоже подождёт
                 except Exception as e:
                     logger.debug(f"Не удалось поставить паузу общему лимиту запросов: {e}")
+            if attempt == REQUEST_ATTEMPTS - 1 or slept + delay > MAX_RETRY_SLEEP:
+                logger.debug(f"{url} — {err}. Попытки закончились")
+                return resp
+            logger.debug(f"{url} — {err}. Пробую отправить запрос снова через {delay:.1f} сек.")
             time.sleep(delay)
+            slept += delay
         return resp
 
+    _request._universal_retry = True
     curl_cffi.Session.request = _request  # type: ignore
 
 

@@ -4,6 +4,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from settings import Settings as sett
 
+from core.text import item_hash
 from .. import callback_datas as calls
 
 
@@ -33,7 +34,7 @@ def data_replacement_values_kb(index=0, page=0):
     for i in range(start_offset, min(end_offset, len(values))):
         rows.append([
             InlineKeyboardButton(text=values[i], callback_data="null_answer"),
-            InlineKeyboardButton(text="🗑️", callback_data=calls.DeleteDataReplacementValue(index=i).pack()),
+            InlineKeyboardButton(text="🗑️", callback_data=calls.DeleteDataReplacementValue(index=i, h=item_hash(values[i])).pack()),
         ])
 
     if total_pages > 1:

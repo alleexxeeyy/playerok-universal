@@ -7,6 +7,11 @@ class DeleteSignedUser(CallbackData, prefix="desu"):
 class DeleteSignedChat(CallbackData, prefix="desc"):
     id: int
 
+class ToggleGroupRight(CallbackData, prefix="tgright"):
+    id: int
+    right: str
+    on: bool
+
 class BootErrorFile(CallbackData, prefix="booterr"):
     boot: int
     idx: int
@@ -35,23 +40,29 @@ class RememberDealId(CallbackData, prefix="rede"):
 
 class DeleteIncludedRestoreItem(CallbackData, prefix="delinre"):
     index: int
+    h: str = "" # хеш элемента: после сдвига индексов второе нажатие не удалит соседний
 
 class DeleteExcludedRestoreItem(CallbackData, prefix="delexre"):
     index: int
+    h: str = ""
 
 
 class DeleteIncludedCompleteDeal(CallbackData, prefix="delinco"):
     index: int
+    h: str = ""
 
 class DeleteExcludedCompleteDeal(CallbackData, prefix="delexco"):
     index: int
+    h: str = ""
 
 
 class DeleteIncludedBumpItem(CallbackData, prefix="delinbu"):
     index: int
+    h: str = ""
 
 class DeleteExcludedBumpItem(CallbackData, prefix="delexbu"):
     index: int
+    h: str = ""
 
 
 class EnterFastReplyText(CallbackData, prefix="enrepl"):
@@ -59,6 +70,7 @@ class EnterFastReplyText(CallbackData, prefix="enrepl"):
 
 class DeleteFastReply(CallbackData, prefix="delrepl"):
     index: int
+    h: str = ""
 
 
 class SelectBankCard(CallbackData, prefix="sebaca"):
@@ -77,10 +89,12 @@ class SetNewDelivPiece(CallbackData, prefix="sepiece"):
 
 class DeleteDelivGood(CallbackData, prefix="delgod"):
     index: int
+    h: str = ""
 
 
 class DeleteDataReplacementValue(CallbackData, prefix="deldrv"):
     index: int
+    h: str = ""
 
 
 class ChangeDealsFilter(CallbackData, prefix="chdf"):

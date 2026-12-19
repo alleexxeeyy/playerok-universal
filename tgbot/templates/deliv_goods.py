@@ -4,6 +4,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from settings import Settings as sett
 
+from core.text import item_hash
 from .. import callback_datas as calls
 
 
@@ -33,7 +34,7 @@ def deliv_goods_kb(index=0, page=0):
     for i, good in enumerate(list(goods)[start_offset:end_offset], start=start_offset):
         rows.append([
             InlineKeyboardButton(text=good, callback_data="null_answer"),
-            InlineKeyboardButton(text="🗑️", callback_data=calls.DeleteDelivGood(index=i).pack()),
+            InlineKeyboardButton(text="🗑️", callback_data=calls.DeleteDelivGood(index=i, h=item_hash(good)).pack()),
         ])
 
     if total_pages > 1:

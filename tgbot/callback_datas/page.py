@@ -2,6 +2,9 @@ from aiogram.filters.callback_data import CallbackData
 from uuid import UUID
 
 
+class SignedChatPage(CallbackData, prefix="scpage"):
+    id: int
+
 class ModulePage(CallbackData, prefix="modpage"):
     uuid: UUID
 

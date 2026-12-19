@@ -1,7 +1,8 @@
 import math
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from core.access import get_signed_chats
+from core.access import get_signed_chats, GROUP_RIGHTS
+from core.text import esc
 
 from .. import callback_datas as calls
 
@@ -33,7 +34,7 @@ def signed_chats_kb(page=0):
 
     for chat in chats[start_offset:end_offset]:
         rows.append([
-            InlineKeyboardButton(text=chat.get("title") or str(chat["id"]), callback_data="null_answer"),
+            InlineKeyboardButton(text=chat.get("title") or str(chat["id"]), callback_data=calls.SignedChatPage(id=chat["id"]).pack()),
             InlineKeyboardButton(text="🗑️", callback_data=calls.DeleteSignedChat(id=chat["id"]).pack())
         ])
 
@@ -55,6 +56,29 @@ def signed_chats_kb(page=0):
         rows.append([InlineKeyboardButton(text="➕ Добавить в группу", url=f"https://t.me/{me.username}?startgroup=true")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=calls.MenuNavigation(to="default").pack())])
 
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def signed_chat_text(chat: dict):
+    rights = chat.get("rights") or {}
+    lines = [
+        f"<b>👥 {esc(chat.get('title') or chat['id'])}</b>",
+        "<blockquote><b>(?)</b> Что разрешено участникам группы. Выключенные разделы в группе не показываются — "
+        "владелец открывает их в личке с ботом. По умолчанию всё выключено.</blockquote>",
+        ""
+    ]
+    lines += [f"{'🟢' if rights.get(right) else '🔴'} {title}" for right, title in GROUP_RIGHTS.items()]
+    return "\n".join(lines)
+
+
+def signed_chat_kb(chat: dict, page: int = 0):
+    rights = chat.get("rights") or {}
+    rows = [
+        [InlineKeyboardButton(text=f"{'🟢' if rights.get(right) else '🔴'} {title}", callback_data=calls.ToggleGroupRight(id=chat["id"], right=right, on=not rights.get(right)).pack())]
+        for right, title in GROUP_RIGHTS.items()
+    ]
+    rows.append([InlineKeyboardButton(text="🗑️ Удалить группу", callback_data=calls.DeleteSignedChat(id=chat["id"]).pack())])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=calls.SignedChatsPagination(page=page).pack())])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

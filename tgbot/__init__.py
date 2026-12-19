@@ -1,5 +1,5 @@
 from aiogram import Router
-from aiogram.filters import Command, StateFilter
+from aiogram.filters import StateFilter
 from aiogram.fsm.state import State
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.fsm.context import FSMContext
@@ -122,6 +122,8 @@ def module_router(module, plugin_router: Router) -> Router:
     if not module.meta.group_access: # пока плагин не разметил экраны с секретами, в группе они открылись бы всем участникам
         wrapper.callback_query.filter(access.is_private)
         wrapper.message.filter(access.is_private)
+    # /<имя плагина> рубеж пропускает как публичную команду — без доступа до самого плагина она не доходит
+    wrapper.message.filter(lambda message: access.command_name(message.text) != module.meta.name or access.has_access(message))
     wrapper.include_router(plugin_router)
     return wrapper
 
@@ -134,6 +136,11 @@ async def callback_denied(callback: CallbackQuery):
     await notify(callback, "⛔ Нет доступа", alert=True)
 
 
+@denied_router.callback_query(lambda callback: access.is_right_denied(callback))
+async def callback_right_denied(callback: CallbackQuery):
+    await notify(callback, "🔒 Участникам этой группы это не разрешено — владелец включает права в разделе «👥 Группы»", alert=True)
+
+
 @denied_router.callback_query(lambda callback: not access.is_private(callback))
 async def callback_private_only(callback: CallbackQuery):
     # в группе сюда доходят кнопки разделов с секретами и плагинов — они работают только в личке
@@ -141,7 +148,13 @@ async def callback_private_only(callback: CallbackQuery):
     await notify(callback, text, alert=True)
 
 
-@denied_router.message(Command(*access.PUBLIC_COMMANDS), lambda message: not access.has_access(message))
+def _denied_command(message: Message) -> bool:
+    if access.has_access(message) or not access.is_public(message):
+        return False
+    return access.command_name(message.text) in access.PUBLIC_COMMANDS or access.is_private(message) # команды плагинов — вход только в личке
+
+
+@denied_router.message(_denied_command)
 async def handler_denied_command(message: Message, state: FSMContext):
     await state.set_state(None) # юзера убрали из доступа посреди ввода — застрявший стейт не должен глушить ему /start
     await do_auth(message, state)

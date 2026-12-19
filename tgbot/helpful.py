@@ -127,6 +127,50 @@ async def notify(callback: CallbackQuery, text: str, alert: bool = False) -> Non
         pass
 
 
+def pl_bot():
+    from plbot.playerokbot import get_playerok_bot
+    bot = get_playerok_bot()
+    if bot is None or getattr(bot, "account", None) is None:
+        raise Exception("❌ Аккаунт Playerok ещё не подключён — дождитесь запуска бота или проверьте раздел «Авторизация»")
+    return bot
+
+
+def pl_account():
+    return pl_bot().account
+
+
+async def pl_call(fn, *args, **kwargs):
+    # запросы к Playerok синхронные — в отдельном потоке, иначе весь ТГ-бот стоит, пока Playerok отвечает
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+def pop_checked(items: list, index: int, h: str) -> bool:
+    # удаляем, только если под индексом всё тот же элемент: после первого удаления индексы сдвигаются
+    from core.text import item_hash
+    if not isinstance(items, list) or not 0 <= index < len(items) or item_hash(items[index]) != h:
+        return False
+    items.pop(index)
+    return True
+
+
+STALE_LIST_TEXT = "🔄 Список уже изменился — проверьте и нажмите ещё раз"
+
+
+_running: set = set()
+
+
+def claim(key) -> bool:
+    # платные действия по одному: пока первое нажатие ждёт Playerok, второе не должно запустить его заново
+    if key in _running:
+        return False
+    _running.add(key)
+    return True
+
+
+def release(key):
+    _running.discard(key)
+
+
 class MessageCallback:
     # перерисовать меню после ввода текстом: вместо живого CallbackQuery из стейта — сообщение пользователя,
     # throw_float_message по нему сам найдёт актуальное меню и уберёт введённое сообщение
@@ -278,6 +322,20 @@ def _fit(text: str, limit: int) -> str:
     return data[:(limit - 1) * 2].decode("utf-16-le", "ignore") + "…"
 
 
+def _is_group_chat(chat_id) -> bool:
+    try: return int(chat_id) < 0
+    except (TypeError, ValueError): return False
+
+
+def visible_kb(chat_id, markup):
+    # в группе не показываем кнопки, которые участнику всё равно ответят «🔒» (секреты владельца, выключенные права группы)
+    if not isinstance(markup, InlineKeyboardMarkup) or not _is_group_chat(chat_id):
+        return markup
+    from core.access import hidden_in_group
+    rows = [[button for button in row if not hidden_in_group(chat_id, button.callback_data)] for row in markup.inline_keyboard]
+    return InlineKeyboardMarkup(inline_keyboard=[row for row in rows if row])
+
+
 async def _send_html(send, text: str | None, limit: int):
     # Telegram не принял разметку или длину (покупатель написал «<3», длинная ошибка) — отправляем простым текстом, а не теряем
     text = mask_values(text, known_secrets())
@@ -292,6 +350,8 @@ async def _send_html(send, text: str | None, limit: int):
 
 
 async def try_edit_message(bot, chat_id, message_id, text, photo, reply_markup, callback, **kwargs):
+    reply_markup = visible_kb(chat_id, reply_markup)
+
     async def edit(text, parse_mode):
         if photo:
             media = InputMediaPhoto(
@@ -336,6 +396,8 @@ async def try_edit_message(bot, chat_id, message_id, text, photo, reply_markup, 
 
 
 async def send_new_message(bot, chat_id, text, photo, reply_markup, reply_to, **kwargs):
+    reply_markup = visible_kb(chat_id, reply_markup)
+
     async def send(text, parse_mode):
         if photo:
             return await bot.send_photo(

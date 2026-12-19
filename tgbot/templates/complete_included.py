@@ -5,6 +5,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from settings import Settings as sett
 from utils import binding_title, binding_single_url
 
+from core.text import item_hash
 from .. import callback_datas as calls
 
 
@@ -39,7 +40,7 @@ def complete_included_kb(page=0):
             InlineKeyboardButton(text=f"{title_frmtd}", url=url)
             if url else
             InlineKeyboardButton(text=f"{title_frmtd}", callback_data="null_answer"),
-            InlineKeyboardButton(text=f"🗑️", callback_data=calls.DeleteIncludedCompleteDeal(index=i).pack()),
+            InlineKeyboardButton(text=f"🗑️", callback_data=calls.DeleteIncludedCompleteDeal(index=i, h=item_hash(entry)).pack()),
         ])
 
     if total_pages > 1:

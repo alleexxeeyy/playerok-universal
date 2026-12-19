@@ -22,11 +22,13 @@ from core.blacklist import get_blacklist_entry, add_to_blacklist, remove_from_bl
 from core.modules import install_staged_module, clear_module_import_dir, ModuleImportError
 
 from core.text import esc
+from core.storage import StorageWriteError
 
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
 from ..helpful import throw_float_message, do_auth, notify, answer_callback, require_state_item, show_module_checks, drop_group
+from ..helpful import pl_call, pl_account, pl_bot, claim, release, notify, pop_checked, STALE_LIST_TEXT
 from .navigation import *
 from .pagination import *
 from .page import *
@@ -95,6 +97,42 @@ async def callback_delete_signed_chat(callback: CallbackQuery, callback_data: ca
     return await callback_signed_chats_pagination(callback, calls.SignedChatsPagination(page=last_page), state)
 
         
+async def _render_signed_chat(callback: CallbackQuery, state: FSMContext, chat_id: int):
+    from core import access
+
+    last_page = (await state.get_data()).get("last_page", 0)
+    chat = next((chat for chat in access.get_signed_chats() if chat["id"] == chat_id), None)
+    if chat is None:
+        await notify(callback, "Группы уже нет в списке")
+        return await callback_signed_chats_pagination(callback, calls.SignedChatsPagination(page=last_page), state)
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.signed_chat_text(chat),
+        reply_markup=templ.signed_chat_kb(chat, last_page),
+        callback=callback
+    )
+
+
+@router.callback_query(calls.SignedChatPage.filter())
+async def callback_signed_chat_page(callback: CallbackQuery, callback_data: calls.SignedChatPage, state: FSMContext):
+    await state.set_state(None)
+    await _render_signed_chat(callback, state, callback_data.id)
+
+
+@router.callback_query(calls.ToggleGroupRight.filter())
+async def callback_toggle_group_right(callback: CallbackQuery, callback_data: calls.ToggleGroupRight, state: FSMContext):
+    from core import access
+
+    await state.set_state(None)
+    # в кнопке — нужное значение, а не «переключить»: старая кнопка или двойное нажатие не вернёт право обратно
+    try:
+        access.set_group_right(callback_data.id, callback_data.right, callback_data.on)
+    except StorageWriteError:
+        return await notify(callback, "❌ Не удалось сохранить настройку — файл конфига недоступен для записи", alert=True)
+    await _render_signed_chat(callback, state, callback_data.id)
+
+
 @router.callback_query(calls.AccessRequest.filter())
 async def callback_access_request(callback: CallbackQuery, callback_data: calls.AccessRequest, state: FSMContext):
     from core import access
@@ -160,8 +198,8 @@ async def callback_delete_included_restore_item(callback: CallbackQuery, callbac
             )
         
         with sett.edit("auto_restore_items") as auto_restore_items:
-            auto_restore_items["included"].pop(index)
-        await notify(callback, "🗑️ Товар убран из включенных")
+            removed = pop_checked(auto_restore_items["included"], index, callback_data.h)
+        await notify(callback, "🗑️ Товар убран из включенных" if removed else STALE_LIST_TEXT, alert=not removed)
         
         return await callback_included_restore_items_pagination(
             callback, calls.IncludedRestoreItemsPagination(page=last_page), state
@@ -190,8 +228,8 @@ async def callback_delete_excluded_restore_item(callback: CallbackQuery, callbac
             )
         
         with sett.edit("auto_restore_items") as auto_restore_items:
-            auto_restore_items["excluded"].pop(index)
-        await notify(callback, "🗑️ Товар убран из исключений")
+            removed = pop_checked(auto_restore_items["excluded"], index, callback_data.h)
+        await notify(callback, "🗑️ Товар убран из исключений" if removed else STALE_LIST_TEXT, alert=not removed)
         
         return await callback_excluded_restore_items_pagination(
             callback, calls.ExcludedRestoreItemsPagination(page=last_page), state
@@ -220,8 +258,8 @@ async def callback_delete_included_complete_deal(callback: CallbackQuery, callba
             )
         
         with sett.edit("auto_complete_deals") as auto_complete_deals:
-            auto_complete_deals["included"].pop(index)
-        await notify(callback, "🗑️ Товар убран из включенных")
+            removed = pop_checked(auto_complete_deals["included"], index, callback_data.h)
+        await notify(callback, "🗑️ Товар убран из включенных" if removed else STALE_LIST_TEXT, alert=not removed)
         
         return await callback_included_complete_deals_pagination(
             callback, calls.IncludedCompleteDealsPagination(page=last_page), state
@@ -250,8 +288,8 @@ async def callback_delete_excluded_complete_deal(callback: CallbackQuery, callba
             )
 
         with sett.edit("auto_complete_deals") as auto_complete_deals:
-            auto_complete_deals["excluded"].pop(index)
-        await notify(callback, "🗑️ Товар убран из исключений")
+            removed = pop_checked(auto_complete_deals["excluded"], index, callback_data.h)
+        await notify(callback, "🗑️ Товар убран из исключений" if removed else STALE_LIST_TEXT, alert=not removed)
 
         return await callback_excluded_complete_deals_pagination(
             callback, calls.ExcludedCompleteDealsPagination(page=last_page), state
@@ -280,8 +318,8 @@ async def callback_delete_included_bump_item(callback: CallbackQuery, callback_d
             )
         
         with sett.edit("auto_bump_items") as auto_bump_items:
-            auto_bump_items["included"].pop(index)
-        await notify(callback, "🗑️ Товар убран из включенных")
+            removed = pop_checked(auto_bump_items["included"], index, callback_data.h)
+        await notify(callback, "🗑️ Товар убран из включенных" if removed else STALE_LIST_TEXT, alert=not removed)
         
         return await callback_included_bump_items_pagination(
             callback, calls.IncludedBumpItemsPagination(page=last_page), state
@@ -310,8 +348,8 @@ async def callback_delete_excluded_bump_item(callback: CallbackQuery, callback_d
             )
         
         with sett.edit("auto_bump_items") as auto_bump_items:
-            auto_bump_items["excluded"].pop(index)
-        await notify(callback, "🗑️ Товар убран из исключений")
+            removed = pop_checked(auto_bump_items["excluded"], index, callback_data.h)
+        await notify(callback, "🗑️ Товар убран из исключений" if removed else STALE_LIST_TEXT, alert=not removed)
         
         return await callback_excluded_bump_items_pagination(
             callback, calls.ExcludedBumpItemsPagination(page=last_page), state
@@ -406,15 +444,18 @@ async def callback_remember_deal_id(callback: CallbackQuery, callback_data: call
     
     await state.update_data(deal_id=deal_id)
     
-    if do == "refund":
-        await callback_fast_change_deal_status(
-            callback, calls.FastChangeDealStatus(id=deal_id, st="ROLLED_BACK"), state
-        )
-        
-    elif do == "complete":
-        await callback_fast_change_deal_status(
-            callback, calls.FastChangeDealStatus(id=deal_id, st="SENT"), state
-        )
+    st = {"refund": "ROLLED_BACK", "complete": "SENT"}.get(do)
+    if st is None:
+        return await answer_callback(callback.bot, callback)
+    # необратимо — сначала спрашиваем, отдельным сообщением под уведомлением
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.do_action_text(templ.deal_status_confirm_text(st)),
+        reply_markup=templ.confirm_kb(calls.FastChangeDealStatus(id=deal_id, st=st).pack(), "destroy"),
+        callback=callback,
+        reply_to=callback.message.message_id
+    )
 
 
 @router.callback_query(calls.SelectBankCard.filter())
@@ -501,8 +542,8 @@ async def callback_delete_fast_reply(callback: CallbackQuery, callback_data: cal
             )
         
         with sett.edit("fast_replies") as fast_replies:
-            fast_replies.pop(index)
-        await notify(callback, "🗑️ Быстрый ответ удалён")
+            removed = pop_checked(fast_replies, index, callback_data.h)
+        await notify(callback, "🗑️ Быстрый ответ удалён" if removed else STALE_LIST_TEXT, alert=not removed)
         
         return await callback_fast_replies_pagination(
             callback, calls.FastRepliesPagination(page=last_page), state
@@ -635,48 +676,10 @@ async def callback_remove_blacklist_user(callback: CallbackQuery, state: FSMCont
         )
 
 
-@router.callback_query(F.data == "refund_deal")
-async def callback_refund_deal(callback: CallbackQuery, state: FSMContext):
-    await state.set_state(None)
-    
-    from plbot.playerokbot import get_playerok_bot
-    plbot = get_playerok_bot()
-    
-    data = await state.get_data()
-    deal_id = data.get("deal_id")
-    
-    plbot.account.update_deal(deal_id, ItemDealStatuses.ROLLED_BACK)
-    await throw_float_message(
-        state=state,
-        message=callback.message,
-        text=templ.do_action_text(f"✅ По сделке <b>https://playerok.com/deal/{deal_id}</b> был оформлен возврат"),
-        reply_markup=templ.destroy_kb(),
-        reply_to=callback.message.message_id
-    )
-
-
-@router.callback_query(F.data == "complete_deal")
-async def callback_complete_deal(callback: CallbackQuery, state: FSMContext):
-    await state.set_state(None)
-    
-    from plbot.playerokbot import get_playerok_bot
-    
-    plbot = get_playerok_bot()
-    data = await state.get_data()
-    deal_id = data.get("deal_id")
-    
-    plbot.account.update_deal(deal_id, ItemDealStatuses.SENT)
-    await throw_float_message(
-        state=state,
-        message=callback.message,
-        text=templ.do_action_text(f"✅ Сделка <b>https://playerok.com/deal/{deal_id}</b> была помечена вами, как выполненная"),
-        reply_markup=templ.destroy_kb(),
-        reply_to=callback.message.message_id
-    )
-
-
 @router.callback_query(F.data == "bump_items")
 async def callback_bump_items(callback: CallbackQuery, state: FSMContext):
+    if not claim(("bump_items",)): # платное действие: второе нажатие не должно выполнить его ещё раз
+        return await notify(callback, "⏳ Уже выполняется — дождитесь результата", alert=True)
     try:
         await state.set_state(None)
         
@@ -688,7 +691,7 @@ async def callback_bump_items(callback: CallbackQuery, state: FSMContext):
         )
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        success, total, cnt, error = plbot().bump_items()
+        success, total, cnt, error = await pl_call(pl_bot().bump_items)
         
         if success:
             await throw_float_message(
@@ -701,7 +704,7 @@ async def callback_bump_items(callback: CallbackQuery, state: FSMContext):
             await throw_float_message(
                 state=state,
                 message=callback.message,
-                text=templ.bump_float_text(f"❌ Не удалось <b>поднять товары</b>: <blockquote>{error}</blockquote>"),
+                text=templ.bump_float_text(f"❌ Не удалось <b>поднять товары</b>: <blockquote>{esc(error)}</blockquote>"),
                 reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
             )
     except Exception as e:
@@ -711,10 +714,14 @@ async def callback_bump_items(callback: CallbackQuery, state: FSMContext):
             text=templ.bump_float_text(e),
             reply_markup=templ.back_kb(calls.MenuNavigation(to="bump").pack())
         )
+    finally:
+        release(("bump_items",))
 
 
 @router.callback_query(F.data == "request_withdrawal")
 async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext):
+    if not claim(("withdrawal",)): # платное действие: второе нажатие не должно выполнить его ещё раз
+        return await notify(callback, "⏳ Уже выполняется — дождитесь результата", alert=True)
     try:
         await state.set_state(None)
         
@@ -726,7 +733,7 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
         )
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        success, bal, error = plbot().request_withdrawal()
+        success, bal, error = await pl_call(pl_bot().request_withdrawal)
         
         if success:
             await throw_float_message(
@@ -739,7 +746,7 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
             await throw_float_message(
                 state=state,
                 message=callback.message,
-                text=templ.withdrawal_float_text(f"❌ Не удалось <b>создать транзакцию на вывод</b>: <blockquote>{error}</blockquote>"),
+                text=templ.withdrawal_float_text(f"❌ Не удалось <b>создать транзакцию на вывод</b>: <blockquote>{esc(error)}</blockquote>"),
                 reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
             )
     except Exception as e:
@@ -749,6 +756,8 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
             text=templ.withdrawal_float_text(e),
             reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack())
         )
+    finally:
+        release(("withdrawal",))
 
 
 @router.callback_query(F.data == "clean_pl_proxy")
@@ -934,16 +943,21 @@ async def callback_add_new_auto_delivery(callback: CallbackQuery, state: FSMCont
                 callback, calls.AutoDeliveriesPagination(page=last_page), state
             )
         
-        with sett.edit("auto_deliveries") as auto_deliveries:
-            conflicts = piece_delivery_conflicts({"items": items}, auto_deliveries) if piece else []
-            if conflicts:
-                raise Exception(f"❌ {escape(piece_conflict_text(auto_deliveries, conflicts))}")
-            auto_deliveries.append({
-                "piece": piece,
-                "items": items, 
-                "message": message.splitlines() if message and not piece else "",
-                "goods": goods if goods and piece else [],
-            })
+        await state.update_data(new_auto_delivery_items=None) # черновик забираем до записи: второе «Подтвердить» не добавит копию
+        try:
+            with sett.edit("auto_deliveries") as auto_deliveries:
+                conflicts = piece_delivery_conflicts({"items": items}, auto_deliveries) if piece else []
+                if conflicts:
+                    raise Exception(f"❌ {escape(piece_conflict_text(auto_deliveries, conflicts))}")
+                auto_deliveries.append({
+                    "piece": piece,
+                    "items": items, 
+                    "message": message.splitlines() if message and not piece else "",
+                    "goods": goods if goods and piece else [],
+                })
+        except Exception:
+            await state.update_data(new_auto_delivery_items=items) # не добавили — черновик возвращаем
+            raise
         await notify(callback, "✅ Авто-выдача добавлена")
         
         await throw_float_message(
@@ -1009,8 +1023,15 @@ async def callback_delete_auto_delivery(callback: CallbackQuery, state: FSMConte
                 callback, calls.AutoDeliveriesPagination(page=last_page), state
             )
         
-        with sett.edit("auto_deliveries") as auto_deliveries:
-            del auto_deliveries[index]
+        await state.update_data(auto_delivery_index=None) # второе «Подтвердить» не удалит следующую авто-выдачу
+        try:
+            with sett.edit("auto_deliveries") as auto_deliveries:
+                # другой участник мог удалить запись раньше — тогда под этим индексом уже чужая авто-выдача
+                if not pop_checked(auto_deliveries, index, data.get("auto_delivery_hash") or ""):
+                    raise Exception(STALE_LIST_TEXT)
+        except Exception:
+            await state.update_data(auto_delivery_index=index)
+            raise
         await notify(callback, "🗑️ Авто-выдача удалена")
         
         await throw_float_message(
@@ -1044,8 +1065,8 @@ async def callback_delete_deliv_good(callback: CallbackQuery, callback_data: cal
             )
         
         with sett.edit("auto_deliveries") as auto_deliveries:
-            auto_deliveries[deliv_index]["goods"].pop(index)
-        await notify(callback, "🗑️ Товар удалён из выдачи")
+            removed = pop_checked(auto_deliveries[deliv_index]["goods"], index, callback_data.h)
+        await notify(callback, "🗑️ Товар удалён из выдачи" if removed else STALE_LIST_TEXT, alert=not removed)
         
         return await callback_deliv_goods_pagination(
             callback, calls.DelivGoodsPagination(page=last_page), state
@@ -1075,13 +1096,18 @@ async def callback_add_new_data_replacement(callback: CallbackQuery, state: FSMC
                 callback, calls.DataReplacementsPagination(page=last_page), state
             )
 
-        with sett.edit("data_replacement") as data_replacement:
-            data_replacement.append({
-                "enabled": True,
-                "items": items,
-                "separator": ":",
-                "data": values
-            })
+        await state.update_data(new_data_replacement_items=None) # черновик забираем до записи: второе «Подтвердить» не добавит копию
+        try:
+            with sett.edit("data_replacement") as data_replacement:
+                data_replacement.append({
+                    "enabled": True,
+                    "items": items,
+                    "separator": ":",
+                    "data": values
+                })
+        except Exception:
+            await state.update_data(new_data_replacement_items=items)
+            raise
         await notify(callback, "✅ Замена данных добавлена")
 
         await throw_float_message(
@@ -1147,11 +1173,16 @@ async def callback_delete_data_replacement(callback: CallbackQuery, state: FSMCo
                 callback, calls.DataReplacementsPagination(page=last_page), state
             )
 
-        with sett.edit("data_replacement") as data_replacement:
-            del data_replacement[index]
+        await state.update_data(data_replacement_index=None)
+        try:
+            with sett.edit("data_replacement") as data_replacement:
+                if not pop_checked(data_replacement, index, data.get("data_replacement_hash") or ""):
+                    raise Exception(STALE_LIST_TEXT)
+        except Exception:
+            await state.update_data(data_replacement_index=index)
+            raise
         await notify(callback, "🗑️ Замена данных удалена")
 
-        await state.update_data(data_replacement_index=None)
         await throw_float_message(
             state=state,
             message=callback.message,
@@ -1184,8 +1215,8 @@ async def callback_delete_data_replacement_value(callback: CallbackQuery, callba
             )
 
         with sett.edit("data_replacement") as data_replacement:
-            data_replacement[repl_index]["data"].pop(index)
-        await notify(callback, "🗑️ Строка данных удалена")
+            removed = pop_checked(data_replacement[repl_index]["data"], index, callback_data.h)
+        await notify(callback, "🗑️ Строка данных удалена" if removed else STALE_LIST_TEXT, alert=not removed)
 
         return await callback_data_replacement_values_pagination(
             callback, calls.DataReplacementValuesPagination(page=values_page), state
@@ -1493,8 +1524,10 @@ async def callback_mark_chat_as_read(callback: CallbackQuery, state: FSMContext)
     data = await state.get_data()
     chat_id = data.get("chat_id")
 
-    from plbot.playerokbot import get_playerok_bot as plbot
-    plbot().account.mark_chat_as_read(chat_id)
+    try:
+        await pl_call(pl_account().mark_chat_as_read, chat_id)
+    except Exception as e:
+        return await notify(callback, f"❌ Не удалось отметить чат прочитанным: {e}", alert=True)
 
     return await callback_chat_page(
         callback, calls.ChatPage(id=chat_id), state
@@ -1686,7 +1719,7 @@ async def callback_sel_item_pr_status(callback: CallbackQuery, state: FSMContext
         item = require_state_item(data)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        pr_statuses = plbot().account.get_item_priority_statuses(item.id, item.raw_price)
+        pr_statuses = await pl_call(pl_account().get_item_priority_statuses, item.id, item.raw_price)
         if not pr_statuses:
             raise Exception("❌ Playerok не вернул ни одного статуса приоритета для этого товара")
         await state.update_data(item_pr_statuses=pr_statuses)

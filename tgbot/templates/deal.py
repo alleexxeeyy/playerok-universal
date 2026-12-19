@@ -134,6 +134,17 @@ def deal_kb(deal: ItemDeal, last_page=0):
     return kb
 
 
+DEAL_STATUS_CONFIRM = {
+    "ROLLED_BACK": "📦 Оформить <b>возврат</b> по сделке? Деньги вернутся покупателю, отменить это нельзя",
+    "SENT": "☑️ Подтвердить, что вы <b>выполнили</b> сделку? Отменить это нельзя",
+    "CONFIRMED": "☑️ Подтвердить <b>получение</b> по покупке? Деньги уйдут продавцу, отменить это нельзя",
+}
+
+
+def deal_status_confirm_text(st: str) -> str:
+    return DEAL_STATUS_CONFIRM.get(st, "❓ Изменить статус сделки? Отменить это нельзя")
+
+
 def deal_float_text(placeholder):        
     txt = textwrap.dedent(f"""
         <b>📄📋 Страница сделки</b>

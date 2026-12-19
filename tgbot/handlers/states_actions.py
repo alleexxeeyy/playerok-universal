@@ -9,6 +9,7 @@ from core.text import esc
 from .. import templates as templ
 from .. import states
 from ..helpful import throw_float_message, MessageCallback
+from ..helpful import pl_call, pl_account, pl_bot
 
 from ..callback_handlers.page import callback_chat_page
 from ..callback_handlers.actions_other import (
@@ -65,8 +66,8 @@ async def _send_mess(message: types.Message, state: FSMContext):
     chat_id = data.get("chat_id")
 
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
-    chat = plbot().get_chat_by_id(chat_id)
+    acc = pl_account()
+    chat = await pl_call(pl_bot().get_chat_by_id, chat_id)
 
     parts = await _collect_album(message) if message.photo and message.media_group_id else [message]
     text = message.text or next((m.caption for m in parts if m.caption), None)
@@ -83,8 +84,9 @@ async def _send_mess(message: types.Message, state: FSMContext):
         if photo_paths:
             sent_msg += f", <b>Изображения ({len(photo_paths)})</b>"
 
-        acc.send_message(
-            chat_id=chat.id, 
+        await pl_call(
+            acc.send_message,
+            chat_id=chat.id,
             text=text,
             images=photo_paths
         )
@@ -248,7 +250,7 @@ async def handler_waiting_for_items_game_name(message: types.Message, state: FSM
         await state.update_data(game_name=name)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        games = plbot().account.get_games(name=name).games
+        games = (await pl_call(pl_account().get_games, name=name)).games
         await state.update_data(games=games)
         
         await throw_float_message(
@@ -377,7 +379,7 @@ async def handler_waiting_for_reviews_game_name(message: types.Message, state: F
         await state.update_data(game_name=name)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        games = plbot().account.get_games(name=name).games
+        games = (await pl_call(pl_account().get_games, name=name)).games
         await state.update_data(games=games)
         
         await throw_float_message(

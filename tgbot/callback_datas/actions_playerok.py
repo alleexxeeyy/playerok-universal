@@ -18,6 +18,10 @@ class ChangeDealStatus(CallbackData, prefix="chds"):
     id: str
     st: str
 
+class ApplyDealStatus(CallbackData, prefix="apds"):
+    id: str
+    st: str
+
 
 class FastSelMessageTemplate(CallbackData, prefix="fsmt"):
     id: str

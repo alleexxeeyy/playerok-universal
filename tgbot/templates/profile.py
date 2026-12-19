@@ -8,10 +8,7 @@ from .. import callback_datas as calls
 def profile_text():
     from plbot.playerokbot import get_playerok_bot
     
-    plbot = get_playerok_bot()
-    plbot.refresh_account()
-    
-    acc = plbot.account
+    acc = get_playerok_bot().account # свежие данные подтягивает хендлер, шаблон в Playerok не ходит
     profile = acc.profile
     
     txt = textwrap.dedent(f"""

@@ -4,11 +4,14 @@ from aiogram.fsm.context import FSMContext
 
 import asyncio
 
+from settings import Settings as sett
 from core.blacklist import get_blacklist
+from core.text import item_hash
 
 from .. import templates as templ
 from .. import callback_datas as calls
 from ..helpful import throw_float_message
+from ..helpful import pl_call, pl_account
 
 
 router = Router()
@@ -65,7 +68,9 @@ async def callback_auto_delivery_page(callback: CallbackQuery, callback_data: ca
     await state.set_state(None)
     
     index = callback_data.index
-    await state.update_data(auto_delivery_index=index)
+    auto_deliveries = sett.get("auto_deliveries") or []
+    entry = auto_deliveries[index] if 0 <= index < len(auto_deliveries) else None
+    await state.update_data(auto_delivery_index=index, auto_delivery_hash=item_hash(entry)) # удаление сверит, что запись та же
     
     data = await state.get_data()
     last_page = data.get("last_page", 0)
@@ -84,7 +89,9 @@ async def callback_data_replacement(callback: CallbackQuery, callback_data: call
     await state.set_state(None)
 
     index = callback_data.index
-    await state.update_data(data_replacement_index=index)
+    replacements = sett.get("data_replacement") or []
+    entry = replacements[index] if 0 <= index < len(replacements) else None
+    await state.update_data(data_replacement_index=index, data_replacement_hash=item_hash(entry))
 
     data = await state.get_data()
     last_page = data.get("last_page", 0)
@@ -156,10 +163,10 @@ async def callback_chat_page(callback: CallbackQuery, callback_data: calls.ChatP
         _chat = next((c for c in chats if c.id == chat_id), None)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = plbot().account
+        acc = pl_account()
         
-        chat = acc.get_chat(chat_id)
-        msg_lst = acc.get_chat_messages(chat.id, count=12) or []
+        chat = await pl_call(acc.get_chat, chat_id)
+        msg_lst = await pl_call(acc.get_chat_messages, chat.id, count=12) or []
         msgs = [msg for msg in msg_lst.messages if msg][::-1]
         
         chat.last_message = msgs[-1]
@@ -200,9 +207,9 @@ async def callback_deal_page(callback: CallbackQuery, callback_data: calls.DealP
         _deal = next((c for c in deals if c.id == deal_id), None)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = plbot().account
+        acc = pl_account()
         
-        deal = acc.get_deal(deal_id)
+        deal = await pl_call(acc.get_deal, deal_id)
         if _deal:
             deals[deals.index(_deal)] = deal
 
@@ -240,9 +247,9 @@ async def callback_item_page(callback: CallbackQuery, callback_data: calls.ItemP
         _item = next((c for c in items if c.id == item_id), None)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = plbot().account
+        acc = pl_account()
         
-        item = acc.get_item(item_id)
+        item = await pl_call(acc.get_item, item_id)
         if _item:
             items[items.index(_item)] = item
 
@@ -279,7 +286,7 @@ async def callback_transaction_page(callback: CallbackQuery, callback_data: call
         transes = data.get("transactions") or []
         if not transes:
             from plbot.playerokbot import get_playerok_bot as plbot
-            transes = plbot().account.get_transactions()
+            transes = await pl_call(pl_account().get_transactions)
             await state.update_data(transactions=transes)
 
         trans = next((c for c in transes if c.id == trans_id), None)
@@ -317,7 +324,7 @@ async def callback_review_page(callback: CallbackQuery, callback_data: calls.Rev
         reviews = data.get("reviews") or []
         if not reviews:
             from plbot.playerokbot import get_playerok_bot as plbot
-            reviews = plbot().account.get_my_reviews()
+            reviews = await pl_call(pl_account().get_my_reviews)
             await state.update_data(reviews=reviews)
 
         review = next((c for c in reviews if c.id == review_id), None)

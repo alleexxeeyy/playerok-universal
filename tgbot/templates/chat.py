@@ -104,16 +104,20 @@ def chat_kb(chat: Chat, last_page=0):
     return kb
 
 
-def chat_float_text(chat: Chat, placeholder):
+def chat_float_text(chat: Chat | None, placeholder=None):
+    if placeholder is None: # chat_float_text(ошибка) — чат ещё не загрузили
+        chat, placeholder = None, chat
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
-    
-    if chat.type == ChatTypes.PM:
-        user = next((u for u in chat.users if u.id != acc.id), None) if chat.users else None
-        chat_name = f"👤 {esc(user.username)}"
-    elif chat.type == ChatTypes.NOTIFICATIONS:
+    acc = getattr(plbot(), "account", None)
+
+    chat_name = "Чат"
+    chat_type = getattr(chat, "type", None)
+    if chat_type == ChatTypes.PM:
+        user = next((u for u in chat.users if acc is None or u.id != acc.id), None) if chat.users else None
+        chat_name = f"👤 {esc(user.username)}" if user else "👤 Чат"
+    elif chat_type == ChatTypes.NOTIFICATIONS:
         chat_name = "🔔 Уведомления"
-    elif chat.type == ChatTypes.SUPPORT:
+    elif chat_type == ChatTypes.SUPPORT:
         chat_name = "🛡️ Поддержка"
         
     txt = textwrap.dedent(f"""

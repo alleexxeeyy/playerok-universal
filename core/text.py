@@ -1,4 +1,6 @@
 import re
+import json
+import zlib
 import logging
 from html import escape, unescape
 from types import ModuleType
@@ -61,6 +63,10 @@ def display_proxy(proxy: str) -> str:
     creds, address = rest.rsplit("@", 1)
     login = creds.split(":", 1)[0]
     return f"{scheme}{login[:2]}***:***@{address}"
+
+
+def item_hash(value) -> str:
+    return format(zlib.crc32(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()) & 0xFFFFFF, "06x")
 
 
 def safe_error(e, limit: int = 1000) -> str:

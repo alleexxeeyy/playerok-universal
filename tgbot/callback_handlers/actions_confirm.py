@@ -12,6 +12,7 @@ from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states as states
 from ..helpful import throw_float_message, require_state_item
+from ..helpful import pl_call, pl_account
 from .navigation import *
 
 
@@ -94,7 +95,7 @@ async def callback_confirm_publish_item(callback: CallbackQuery, callback_data: 
         statuses = data.get("item_pr_statuses") or []
 
         status_id = callback_data.st_id
-        await state.update_data(item_pr_status_id=status_id)
+        await state.update_data(item_pr_status_id=status_id, item_pr_status_item=item.id)
 
         status = next((st for st in statuses if st.id == status_id), None)
         if not status:
@@ -133,12 +134,12 @@ async def callback_confirm_raise_item(callback: CallbackQuery, state: FSMContext
         item = require_state_item(data)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        pr_statuses = plbot().account.get_item_priority_statuses(item.id, item.raw_price)
+        pr_statuses = await pl_call(pl_account().get_item_priority_statuses, item.id, item.raw_price)
         
         prem_st = next((st for st in pr_statuses if st.price > 0), None)
         if not prem_st:
             raise Exception("❌ Playerok не вернул премиум статус для этого товара")
-        await state.update_data(item_pr_status_id=prem_st.id)
+        await state.update_data(item_pr_status_id=prem_st.id, item_pr_status_item=item.id)
 
         if item.priority == PriorityTypes.DEFAULT:
             text = (

@@ -119,7 +119,7 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
         }
         prefixes = tuple(f"{cls.__prefix__}:" for cls in (
             calls.SignedUsersPagination, calls.DeleteSignedUser, calls.AccessRequest,
-            calls.SignedChatsPagination, calls.DeleteSignedChat,
+            calls.SignedChatsPagination, calls.DeleteSignedChat, calls.SignedChatPage, calls.ToggleGroupRight,
             calls.BankCardsPagination, calls.SbpBanksPagination, calls.SelectBankCard, calls.SelectSbpBank,
             calls.ModulesPagination, calls.ModulePage, calls.ModuleCheckAction,
             calls.BootModuleDisable, calls.BootErrorFile, calls.SendLogsFile
@@ -147,16 +147,166 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
 def is_owner_only(event, raw_state: str | None = None) -> bool:
     from aiogram.types import CallbackQuery
 
-    exact, prefixes, owner_states = _owner_only_rules()
+    _, _, owner_states = _owner_only_rules()
     if isinstance(event, CallbackQuery):
-        data = event.data or ""
-        return data in exact or data.startswith(prefixes)
+        return is_owner_only_data(event.data)
     return raw_state in owner_states or command_name(getattr(event, "text", None)) in OWNER_COMMANDS
+
+
+# права участников доверенной группы: по категориям, у каждой группы свои; ключа нет — выключено
+GROUP_RIGHTS = {
+    "deals": "Сделки: возвраты, подтверждения, авто-подтверждение, ЧС",
+    "paid": "Платное: поднятие, приоритет, публикация, восстановление",
+    "items": "Удаление товаров",
+    "deliveries": "Авто-выдача и замена данных",
+    "profile": "Профиль, баланс и транзакции",
+}
+
+_rights = None
+
+
+def _rights_rules() -> dict[str, tuple[set, tuple, set]]:
+    global _rights
+    if _rights is None:
+        from tgbot import states, callback_datas as calls
+
+        def prefixes(*classes):
+            return tuple(f"{cls.__prefix__}:" for cls in classes)
+
+        def pages(*names):
+            return tuple(f"{cls.__prefix__}:{name}:" for cls in (calls.PageEnter, calls.PageBack) for name in names)
+
+        _rights = {
+            # авто-подтверждение и ЧС с авто-возвратом закрывают сделки без кнопки — это тоже «сделки»
+            "deals": (
+                {
+                    "switch_auto_complete_deals_enabled", "switch_auto_complete_deals_all",
+                    "enter_new_included_complete_deal_items", "enter_new_excluded_complete_deal_items",
+                    "switch_blacklist_auto_refund", "add_chat_to_blacklist", "remove_chat_from_blacklist", "add_new_blacklist_user",
+                    "remove_blacklist_user", "confirm_removing_blacklist_user", "enter_new_blacklist_user"
+                },
+                prefixes(
+                    calls.RememberDealId, calls.FastChangeDealStatus, calls.ChangeDealStatus, calls.ApplyDealStatus,
+                    calls.DeleteIncludedCompleteDeal, calls.DeleteExcludedCompleteDeal
+                ),
+                set(states.CompleteDealsStates.__all_states_names__) | set(states.BlacklistStates.__all_states_names__)
+            ),
+            # авто-поднятие и восстановление с премиумом списывают деньги сами — те же права, что у кнопки
+            "paid": (
+                {
+                    "confirm_raise_item", "sel_item_pr_status", "bump_items", "confirm_bump_items",
+                    "switch_auto_bump_items_enabled", "switch_auto_bump_items_mode", "switch_auto_bump_items_all",
+                    "switch_auto_bump_items_night_enabled", "enter_auto_bump_items_interval", "enter_auto_bump_items_position",
+                    "enter_auto_bump_items_cooldown", "enter_auto_bump_items_night_interval", "enter_auto_bump_items_night_position",
+                    "enter_auto_bump_items_night_time_from", "enter_auto_bump_items_night_time_to",
+                    "enter_new_included_bump_items", "enter_new_excluded_bump_items",
+                    "switch_auto_restore_items_sold", "switch_auto_restore_items_expired", "switch_auto_restore_items_all",
+                    "switch_auto_restore_items_free", "switch_auto_restore_items_premium", "switch_auto_restore_items_publish_status",
+                    "switch_auto_restore_items_recreate", "enter_new_included_restore_items", "enter_new_excluded_restore_items"
+                },
+                prefixes(
+                    calls.PublishItem, calls.IncreaseItemPriority, calls.ConfirmPublishItem,
+                    calls.DeleteIncludedBumpItem, calls.DeleteExcludedBumpItem,
+                    calls.DeleteIncludedRestoreItem, calls.DeleteExcludedRestoreItem
+                ),
+                set(states.BumpItemsStates.__all_states_names__) | set(states.RestoreItemsStates.__all_states_names__)
+            ),
+            "items": ({"confirm_delete_item"}, prefixes(calls.DeleteItem), set()),
+            "deliveries": (
+                {
+                    "add_new_auto_delivery", "confirm_deleting_auto_delivery", "delete_auto_delivery", "switch_auto_delivery_piece",
+                    "enter_new_auto_delivery_items", "enter_auto_delivery_items", "enter_auto_delivery_message", "enter_auto_delivery_goods_add",
+                    "add_new_data_replacement", "confirm_deleting_data_replacement", "delete_data_replacement", "switch_data_replacement_enabled",
+                    "enter_new_data_replacement_items", "enter_data_replacement_items", "enter_data_replacement_separator",
+                    "enter_data_replacement_values_add"
+                },
+                prefixes(
+                    calls.AutoDeliveriesPagination, calls.AutoDeliveryPage, calls.DelivGoodsPagination, calls.DeleteDelivGood,
+                    calls.SetNewDelivPiece, calls.DataReplacementsPagination, calls.DataReplacementPage,
+                    calls.DataReplacementValuesPagination, calls.DeleteDataReplacementValue
+                ) + pages("auto_deliveries", "deliv_goods", "data_replacements", "data_replacement_values"),
+                set(states.AutoDeliveriesStates.__all_states_names__) | set(states.DataReplacementStates.__all_states_names__)
+            ),
+            "profile": (
+                {
+                    calls.MenuNavigation(to="profile").pack(), "transactions_filter", "enter_transactions_filter_min_value",
+                    "enter_transactions_filter_max_value", "enter_transactions_filter_from_date", "enter_transactions_filter_to_date"
+                },
+                prefixes(calls.TransactionsPagination, calls.TransactionPage, calls.ChangeTransactionsFilter) + pages("transactions"),
+                {s.state for s in (
+                    states.ActionsStates.waiting_for_trans_min_value, states.ActionsStates.waiting_for_trans_max_value,
+                    states.ActionsStates.waiting_for_trans_from_date, states.ActionsStates.waiting_for_trans_to_date
+                )}
+            ),
+        }
+    return _rights
+
+
+def right_of(data: str | None = None, raw_state: str | None = None) -> str | None:
+    for right, (exact, prefixes, rule_states) in _rights_rules().items():
+        if data and (data in exact or data.startswith(prefixes)):
+            return right
+        if raw_state and raw_state in rule_states:
+            return right
+    return None
+
+
+def group_rights(chat_id) -> dict:
+    try:
+        chat_id = int(chat_id)
+    except (TypeError, ValueError):
+        return {}
+    chat = next((chat for chat in get_signed_chats() if chat["id"] == chat_id), None)
+    return dict((chat or {}).get("rights") or {})
+
+
+def set_group_right(chat_id: int, right: str, enabled: bool) -> bool:
+    if right not in GROUP_RIGHTS:
+        return False
+    with sett.edit("config") as config:
+        chat = next((chat for chat in config["telegram"]["bot"].get("signed_chats") or [] if chat["id"] == chat_id), None)
+        if chat is None:
+            return False
+        chat.setdefault("rights", {})[right] = bool(enabled)
+    return True
+
+
+def is_right_denied(event, raw_state: str | None = None) -> bool:
+    # владелец в группе может всё, что разрешено в группе вообще; участнику — только включённые категории
+    from aiogram.types import CallbackQuery
+
+    if is_private(event) or is_owner(event):
+        return False
+    if isinstance(event, CallbackQuery):
+        right = right_of(event.data) # стейт общий на группу — кнопку судим только по ней самой
+    elif command_name(getattr(event, "text", None)) is not None:
+        return False # /start и прочие команды выводят из любого ввода
+    else:
+        right = right_of(raw_state=raw_state)
+    chat = event_chat(event)
+    return right is not None and not group_rights(chat.id if chat else None).get(right)
+
+
+def is_owner_only_data(data: str | None) -> bool:
+    exact, prefixes, _ = _owner_only_rules()
+    return bool(data) and (data in exact or data.startswith(prefixes))
+
+
+def hidden_in_group(chat_id, data: str | None) -> bool:
+    # в группе меню общее: кнопки, которые участнику всё равно ответят «🔒», не показываем
+    if not data:
+        return False
+    if is_owner_only_data(data):
+        return True
+    right = right_of(data)
+    return right is not None and not group_rights(chat_id).get(right)
 
 
 def can_pass(event, raw_state: str | None = None) -> bool:
     if is_owner_only(event, raw_state):
         return is_owner(event) and is_private(event)
+    if is_right_denied(event, raw_state):
+        return False
     return has_access(event) or is_public(event, raw_state)
 
 
@@ -174,6 +324,7 @@ MENU_ENTRIES = (
     "MessagesPagination", "DataReplacementsPagination", "FastRepliesPagination", "FastSelFastReplyPagination",
     "SelFastReplyPagination", "ChatsPagination", "DealsPagination", "ItemsPagination", "TransactionsPagination",
     "ReviewsPagination", "ReleasesPagination",
+    "SignedChatPage", "ToggleGroupRight",
     "ModulePage", "MessagePage", "CustomCommandPage", "BlacklistUserPage", "AutoDeliveryPage", "DataReplacementPage",
     "ChatPage", "DealPage", "ItemPage", "TransactionPage", "ReviewPage", "ReleasePage",
 )

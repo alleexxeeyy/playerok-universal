@@ -13,6 +13,7 @@ from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
 from ..helpful import throw_float_message
+from ..helpful import pl_call, pl_account
 
 
 router = Router()
@@ -463,7 +464,7 @@ async def render_chats(message: Message, state: FSMContext, page: int, callback:
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            chat_lst = plbot().account.get_chats(
+            chat_lst = pl_account().get_chats(
                 count=24,
                 after_cursor=after_cursor
             )
@@ -512,7 +513,7 @@ async def render_deals(message: Message, state: FSMContext, page: int, callback:
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            deal_lst = plbot().account.get_deals(
+            deal_lst = pl_account().get_deals(
                 count=24,
                 direction=deals_filter["direction"],
                 statuses=deals_filter["statuses"] or None,
@@ -553,7 +554,7 @@ async def render_sel_message_template(message: Message, state: FSMContext, page:
     type_int = data.get("message_template_type")
     try:
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = plbot().account
+        acc = pl_account()
 
         await state.update_data(last_page=page)
 
@@ -564,14 +565,14 @@ async def render_sel_message_template(message: Message, state: FSMContext, page:
 
         deal = data.get("deal")
         if not deal:
-            deal = acc.get_deal(id=deal_id)
+            deal = await pl_call(acc.get_deal, id=deal_id)
 
         data = await state.get_data()
         mt = data.get("mts") or []
 
         if not mt:
             await throw_float_message(state, message, "⌛️")
-            mt_list = acc.get_message_templates(count=24, type=type)
+            mt_list = await pl_call(acc.get_message_templates, count=24, type=type)
             mt = mt_list.message_templates
             await state.update_data(mts=mt)
 
@@ -605,7 +606,7 @@ async def render_fast_sel_message_template(message: Message, state: FSMContext, 
     type_int = data.get("message_template_type")
     try:
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = plbot().account
+        acc = pl_account()
 
         await state.update_data(last_page=page)
 
@@ -619,7 +620,7 @@ async def render_fast_sel_message_template(message: Message, state: FSMContext, 
 
         if not mt:
             await throw_float_message(state, message, "⌛️")
-            mt_list = acc.get_message_templates(count=24, type=type)
+            mt_list = await pl_call(acc.get_message_templates, count=24, type=type)
             mt = mt_list.message_templates
             await state.update_data(mts=mt)
 
@@ -663,7 +664,7 @@ async def render_items(message: Message, state: FSMContext, page: int, callback:
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            item_lst = plbot().account.get_my_items(
+            item_lst = pl_account().get_my_items(
                 game_id=items_filter["game_id"],
                 category_id=items_filter["category_id"],
                 statuses=items_filter["statuses"] or None,
@@ -723,7 +724,7 @@ async def render_transactions(message: Message, state: FSMContext, page: int, ca
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            transaction_lst = plbot().account.get_transactions(
+            transaction_lst = pl_account().get_transactions(
                 status=transactions_filter["status"],
                 operation=transactions_filter["operation"],
                 provider_id=transactions_filter["provider_id"],
@@ -790,7 +791,7 @@ async def render_reviews(message: Message, state: FSMContext, page: int, callbac
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            review_lst = plbot().account.get_my_reviews(
+            review_lst = pl_account().get_my_reviews(
                 status=reviews_filter["status"],
                 comment_required=reviews_filter["comment_required"],
                 rating=reviews_filter["rating"],

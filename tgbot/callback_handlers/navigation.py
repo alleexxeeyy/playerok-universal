@@ -9,14 +9,14 @@ from core.storage import StorageWriteError
 from .. import templates as templ
 from .. import callback_datas as calls
 from ..helpful import throw_float_message, answer_callback
+from ..helpful import pl_call, pl_account, pl_bot, notify
 
 
 router = Router()
 
 
 async def _load_withdrawal_info(state: FSMContext):
-    from plbot.playerokbot import get_playerok_bot
-    acc = get_playerok_bot().account
+    acc = pl_account()
 
     config = sett.get("config")
     credentials_type = config["playerok"]["auto_withdrawal"]["credentials_type"]
@@ -27,24 +27,25 @@ async def _load_withdrawal_info(state: FSMContext):
     sbp_bank = None
 
     try: 
-        crsr = None
-        while True:
-            card_list = acc.get_verified_cards(after_cursor=crsr)
+        cards, crsr = [], None
+        while True: # карты со всех страниц, а не только с последней
+            card_list = await pl_call(acc.get_verified_cards, after_cursor=crsr)
+            cards += card_list.bank_cards or []
             if not card_list.page_info.has_next_page: break
             crsr = card_list.page_info.end_cursor
         
-        await state.update_data(bank_cards=card_list.bank_cards)
+        await state.update_data(bank_cards=cards)
         if credentials_type == "card":
-            card = [card for card in card_list.bank_cards if card.id == card_id][0]
-    except: 
+            card = next((card for card in cards if card.id == card_id), None)
+    except Exception: # карт нет или Playerok не ответил — раздел вывода откроется и без них
         pass
 
     try: 
-        sbp_banks = acc.get_sbp_bank_members()
+        sbp_banks = await pl_call(acc.get_sbp_bank_members)
         await state.update_data(sbp_banks=sbp_banks)
         if credentials_type == "sbp":
-            sbp_bank = [bank for bank in sbp_banks if bank.id == sbp_bank_id][0]
-    except: 
+            sbp_bank = next((bank for bank in sbp_banks if bank.id == sbp_bank_id), None)
+    except Exception:
         pass
 
     return card, sbp_bank
@@ -83,6 +84,10 @@ async def callback_menu_navigation(callback: CallbackQuery, callback_data: calls
             state, callback.message, templ.menu_text(), templ.menu_kb(callback.message.chat.id), callback
         )
     elif to == "profile":
+        try:
+            await pl_call(pl_bot().refresh_account)
+        except Exception as e:
+            return await notify(callback, str(e), alert=True)
         await throw_float_message(
             state, callback.message, templ.profile_text(), templ.profile_kb(), callback
         )

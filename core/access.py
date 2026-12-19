@@ -127,7 +127,7 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
         )) + tuple(
             f"{cls.__prefix__}:{to}:" for cls in (calls.PageEnter, calls.PageBack)
             for to in ("signed_users", "signed_chats", "modules", "bank_cards", "sbp_banks")
-        ) + ("modimp_", "setup_")
+        ) + ("modimp_", "setup_", "deal_review:")
         st = {
             states.SystemStates.waiting_for_access_confirm, states.SystemStates.waiting_for_signed_user_id,
             states.SystemStates.waiting_for_shared_user,

@@ -274,8 +274,18 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
     :type skip_modules: `bool`
     """
     handlers = list(_playerok_event_handlers.get(event, [])) # модуль могут выключить из ТГ посреди события
-    modules_handlers = _modules_playerok_handlers() if skip_modules else set()
+    delivery = None
+    if event == EventTypes.NEW_DEAL and not skip_modules and len(args) == 2:
+        delivery = getattr(args[0], "fulfillment", None)
+        if delivery:
+            await delivery.route(args[1])
+    reserved = delivery and getattr(args[1], "_delivery_reserved", False)
+    modules_handlers = _modules_playerok_handlers() if skip_modules or reserved else set()
     for handler in handlers:
+        if delivery and getattr(handler, "matches_item", None):
+            continue
+        if reserved and handler in modules_handlers and not getattr(handler, "observer", False):
+            continue
         if skip_modules and (
             handler in modules_handlers
             or str(getattr(handler, "__module__", "")).startswith("modules.")

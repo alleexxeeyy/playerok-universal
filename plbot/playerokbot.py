@@ -153,6 +153,8 @@ class PlayerokBot:
 
     def __init__(self):
         if not hasattr(self, "_stored"):
+            from core.fulfillment import Fulfillment
+            self.fulfillment = Fulfillment(self)
             self._stored = StoredCopies()
             self.stop_event = Event()
             self._loops_started = False
@@ -1243,6 +1245,7 @@ class PlayerokBot:
             logger.error(f"{Fore.LIGHTRED_EX}Не удалось перенести время поднятия и вывода: {Fore.WHITE}{e}")
 
         stop = self.stop_event
+        run_loop("playerok-deals", lambda: asyncio.run(self.fulfillment.scan()), 30, stop, first_delay=5)
         run_loop("playerok-title", self._update_title, 3, stop)
         run_loop("playerok-copies", self._stored.tick, 3, stop)
         run_loop("playerok-refresh", self.refresh_account, 1800, stop, first_delay=1800)
@@ -1592,8 +1595,9 @@ class PlayerokBot:
         if event.deal.user.id == self.account.id:
             return
             
-        try: event.deal.item = self.account.get_item(event.deal.item.id)
-        except: pass
+        if not getattr(event, "_item_loaded", False):
+            try: event.deal.item = self.account.get_item(event.deal.item.id)
+            except: pass
 
         try:
             with data.edit("cached_orders") as orders:
@@ -1643,6 +1647,15 @@ class PlayerokBot:
                 item=msg_item(event.deal.item)
             ))
                 
+        if getattr(event, "_delivery_reserved", False):
+            return
+
+        if getattr(event, "_delivery_token", None):
+            await asyncio.to_thread(self.fulfillment.builtin, event)
+        else:
+            self._auto_deliver(event)
+
+    def _auto_deliver(self, event):
         # привязки по фразам сверяются с названием — без него выдача молча пропустится
         if not event.deal.item.name:
             try: event.deal.item = self.account.get_item(event.deal.item.id)
@@ -1705,6 +1718,8 @@ class PlayerokBot:
                     f"{Fore.YELLOW}Сделка подтверждена автоматически "
                     f"{Fore.WHITE}(https://playerok.com/deal/{event.deal.id})"
                 )
+
+        return delivered
 
     async def _on_item_paid(self, event: ItemPaidEvent):
         if event.deal.user.id == self.account.id:
@@ -1844,6 +1859,10 @@ class PlayerokBot:
         if PlayerokBot._on_deal_status_changed not in get_playerok_event_handlers()[EventTypes.DEAL_STATUS_CHANGED]:
             add_playerok_event_handler(EventTypes.DEAL_STATUS_CHANGED, PlayerokBot._on_deal_status_changed, 0)
 
+        try:
+            await asyncio.to_thread(self.fulfillment.start)
+        except Exception:
+            logger.exception("Не удалось подготовить очередь сделок")
         if not await self._start_v2_engine():
             async def listener_loop():
                 listener = EventListener(self.account)

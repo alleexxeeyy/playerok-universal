@@ -43,10 +43,7 @@ from utils import (
     is_user_agent_valid,
     is_proxy_valid,
     is_proxy_working,
-    normalize_proxy,
-    is_url_valid,
-    is_custom_api_url_working,
-    normalize_custom_api_url
+    normalize_proxy
 )
 
 
@@ -214,36 +211,6 @@ async def handler_waiting_for_tg_proxy(message: types.Message, state: FSMContext
             state=state,
             message=message,
             text=templ.auth_float_text(e), 
-            reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
-        )
-
-
-@router.message(states.SettingsStates.waiting_for_tg_custom_api_url, F.text)
-async def handler_waiting_for_tg_custom_api_url(message: types.Message, state: FSMContext):
-    try:
-        await state.set_state(None)
-
-        cust_api_url = normalize_custom_api_url(message.text.strip())
-
-        if not is_url_valid(cust_api_url):
-            raise Exception("❌ Неверный формат URL. Пример: https://tg-proxy.ваш-поддомен.workers.dev")
-        if not is_custom_api_url_working(cust_api_url):
-            raise Exception("❌ По указанному URL Telegram API не отвечает. Убедитесь, что прокси развёрнут и работает")
-
-        with sett.edit("config") as config:
-            config["telegram"]["api"]["custom_api_url"] = cust_api_url
-
-        await throw_float_message(
-            state=state,
-            message=message,
-            text=templ.conn_float_text(f"✅ <b>Кастомный URL Telegram API</b> был успешно изменён на <b>{cust_api_url}</b>" + templ.RESTART_NOTE),
-            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack())
-        )
-    except Exception as e:
-        await throw_float_message(
-            state=state,
-            message=message,
-            text=templ.conn_float_text(e),
             reply_markup=templ.back_kb(calls.MenuNavigation(to="conn").pack())
         )
 

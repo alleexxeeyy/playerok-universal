@@ -98,8 +98,7 @@ CONFIG = SettingsFile(
         "telegram": {
             "api": {
                 "token": "",
-                "proxy": "",
-                "custom_api_url": ""
+                "proxy": ""
             },
             "bot": {
                 "password": "",

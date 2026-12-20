@@ -21,7 +21,7 @@ from playerokapi.account import Account
 from playerokapi.exceptions import BotCheckDetectedException, UnauthorizedError, RequestFailedError
 
 from settings import Settings as sett
-from core.storage import store
+from core.storage import store, StorageWriteError
 from core.proxy import is_proxy_valid, normalize_proxy, mask_proxy, mask_host, parse_proxy, requests_proxies
 from core.text import mask_secrets
 from data import Data as data
@@ -238,33 +238,6 @@ def is_url_valid(url):
     try:
         result = urlparse(url)
         return all([result.scheme, result.netloc])
-    except Exception:
-        return False
-
-
-def normalize_custom_api_url(cust_api_url: str) -> str:
-    if not (
-        cust_api_url.startswith("http://")
-        or cust_api_url.startswith("https://")
-    ):
-        cust_api_url = "https://" + cust_api_url
-    return cust_api_url.rstrip("/")
-
-
-def is_custom_api_url_working(cust_api_url: str) -> bool:
-    try:
-        config = sett.get("config")
-        token = config["telegram"]["api"]["token"]
-        proxy = config["telegram"]["api"]["proxy"]
-
-        response = requests.get(
-            f"{normalize_custom_api_url(cust_api_url)}/bot{token}/getMe",
-            proxies=requests_proxies(proxy),
-            timeout=30
-        )
-
-        data = response.json()
-        return data.get("ok", False) is True and data.get("result", {}).get("is_bot", False) is True
     except Exception:
         return False
 
@@ -715,12 +688,12 @@ def _on_legacy_cookies_update(cookies: dict[str, str]):
         except Exception as e: logger.debug(f"Не удалось передать куки клиенту 2.0: {e}")
 
 
-def probe_telegram(token: str, proxy: str = "", custom_api_url: str = "", timeout: int = 15) -> tuple[str, str | None]:
-    from core.notify import api_base, proxies
+def probe_telegram(token: str, proxy: str = "", timeout: int = 15) -> tuple[str, str | None]:
+    from core.notify import API_URL, proxies
 
     try:
         response = requests.get(
-            f"{api_base(custom_api_url)}/bot{token}/getMe",
+            f"{API_URL}/bot{token}/getMe",
             proxies=proxies(proxy),
             timeout=(5, timeout)
         )
@@ -735,35 +708,18 @@ def probe_telegram(token: str, proxy: str = "", custom_api_url: str = "", timeou
     return "network", None
 
 
-def connect_telegram(token: str) -> tuple[str, str | None, tuple | None]:
-    api = sett.get("config")["telegram"]["api"]
-    configured = (api["proxy"], api["custom_api_url"])
-
-    candidates = []
-    for candidate in (configured, ("", configured[1]), (configured[0], ""), ("", "")):
-        if candidate not in candidates:
-            candidates.append(candidate)
+def connect_telegram(token: str) -> tuple[str, str | None, str | None]:
+    configured = sett.get("config")["telegram"]["api"]["proxy"]
+    candidates = [configured, ""] if configured else [""]
 
     unauthorized = False
-    for proxy, custom_api_url in candidates:
-        status, username = probe_telegram(token, proxy, custom_api_url)
+    for proxy in candidates:
+        status, username = probe_telegram(token, proxy)
         if status == "ok":
-            return status, username, (proxy, custom_api_url)
-        # 401 мог отдать и кривой прокси или воркер — токен считаем мёртвым, только если ни одно подключение не прошло
+            return status, username, proxy
+        # 401 мог отдать и кривой прокси — токен считаем мёртвым, только если ни одно подключение не прошло
         unauthorized = unauthorized or status == "unauthorized"
     return ("unauthorized" if unauthorized else "network"), None, None
-
-
-def _describe_fallback(configured: tuple, connection: tuple) -> str:
-    lost = []
-    if configured[0] and not connection[0]:
-        lost.append("прокси для Telegram")
-    if configured[1] and not connection[1]:
-        lost.append("кастомный URL Telegram API")
-    return (
-        f"Не отвечает {' и '.join(lost)} — бот подключился к Telegram без них. "
-        f"Замените их в настройках, иначе бот может потерять связь с Telegram"
-    )
 
 
 def _exit_not_configured(reason: str):
@@ -855,20 +811,41 @@ def _apply_console_connection(text: str):
         print_line(f"{Fore.YELLOW}Прокси для Telegram сохранён в конфиг, проверяю подключение...")
         return
 
-    custom_api_url = normalize_custom_api_url(text)
-    if is_url_valid(custom_api_url) and "." in urlparse(custom_api_url).netloc:
-        with sett.edit("config") as config:
-            config["telegram"]["api"]["custom_api_url"] = custom_api_url
-        print_line(f"{Fore.YELLOW}Кастомный URL Telegram API сохранён в конфиг, проверяю подключение...")
-        return
+    print_line(f"{Fore.LIGHTRED_EX}Это не похоже на прокси (user:pass@ip:port) — проверяю подключение как есть...", logging.WARNING)
 
-    print_line(f"{Fore.LIGHTRED_EX}Это не похоже ни на прокси (user:pass@ip:port), ни на URL — проверяю подключение как есть...", logging.WARNING)
+
+def _drop_custom_api_url():
+    # URL Telegram API (Cloudflare Worker) больше не поддерживается — убираем его из старых конфигов
+    url = None
+    try:
+        with sett.edit("config") as config:
+            url = config["telegram"]["api"].pop("custom_api_url", None)
+    except StorageWriteError:
+        pass # store держит значение в памяти и сам повторит запись
+    if url:
+        _warn_custom_api_url_dropped()
+
+
+def _warn_custom_api_url_dropped():
+    from core import bootreport
+    from core.console import print_line
+
+    note = (
+        "URL Telegram API (Cloudflare Worker) больше не поддерживается и убран из настроек. "
+        "Если Telegram заблокирован, укажите прокси для Telegram"
+    )
+    bootreport.add_note(note)
+    if logging.getLogger().handlers:
+        logger.warning(f"{Fore.LIGHTYELLOW_EX}{note}")
+    else: # `setup` из install.sh зовёт без логгера — иначе warning ещё раз вылезет сырым в stderr
+        print_line(f"{Fore.LIGHTYELLOW_EX}{note}", logging.WARNING)
 
 
 def configure_telegram() -> str:
     from core import notify, bootreport
     from core.console import print_line, print_panel, show_prompt, hide_prompt
 
+    _drop_custom_api_url()
     tty = sys.stdin.isatty()
     attempt = 0
 
@@ -880,15 +857,16 @@ def configure_telegram() -> str:
                 _exit_not_configured("Бот не настроен: не указан токен Telegram бота.")
             token = _ask_token()
 
-        status, username, connection = connect_telegram(token)
+        status, username, proxy = connect_telegram(token)
 
         if status == "ok":
             hide_prompt() # подключились — приглашение ввести прокси больше не нужно
-            api = sett.get("config")["telegram"]["api"]
-            configured = (api["proxy"], api["custom_api_url"])
-            notify.set_connection(*connection)
-            if connection != configured:
-                note = _describe_fallback(configured, connection)
+            notify.set_connection(proxy)
+            if proxy != sett.get("config")["telegram"]["api"]["proxy"]:
+                note = (
+                    "Не отвечает прокси для Telegram — бот подключился к Telegram без него. "
+                    "Замените его в настройках, иначе бот может потерять связь с Telegram"
+                )
                 logger.warning(f"{Fore.LIGHTYELLOW_EX}{note}")
                 bootreport.add_note(note)
             logger.info(f"{Fore.LIGHTYELLOW_EX}Telegram бот @{username} успешно подключён.")
@@ -911,13 +889,13 @@ def configure_telegram() -> str:
         attempt += 1
         print_line(
             f"{Fore.LIGHTRED_EX}Не удалось подключиться к Telegram{Fore.RESET} (попытка {attempt}) — повторю через {delay} сек. "
-            f"{Fore.LIGHTBLACK_EX}Если вы в России — Telegram нужно подключать через прокси или URL Telegram API (Cloudflare Worker)",
+            f"{Fore.LIGHTBLACK_EX}Если вы в России — Telegram нужно подключать через прокси",
             logging.WARNING
         )
         if tty:
             print_panel(
                 "✎ Можно не ждать",
-                "Введите прокси для Telegram (user:pass@ip:port)\nили URL Telegram API и нажмите Enter",
+                "Введите прокси для Telegram (user:pass@ip:port) и нажмите Enter",
                 color="yellow"
             )
             text = _read_console(timeout=delay)

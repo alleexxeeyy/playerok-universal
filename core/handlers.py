@@ -274,18 +274,15 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
     :type skip_modules: `bool`
     """
     handlers = list(_playerok_event_handlers.get(event, [])) # модуль могут выключить из ТГ посреди события
-    delivery = None
+    fulfillment = None
     if event == EventTypes.NEW_DEAL and not skip_modules and len(args) == 2:
-        delivery = getattr(args[0], "fulfillment", None)
-        if delivery:
-            await delivery.route(args[1])
-    reserved = delivery and getattr(args[1], "_delivery_reserved", False)
-    modules_handlers = _modules_playerok_handlers() if skip_modules or reserved else set()
+        fulfillment = getattr(args[0], "fulfillment", None)
+        if fulfillment:
+            await fulfillment.route(args[1])
+    modules_handlers = _modules_playerok_handlers() if skip_modules else set()
     for handler in handlers:
-        if delivery and getattr(handler, "matches_item", None):
-            continue
-        if reserved and handler in modules_handlers and not getattr(handler, "observer", False):
-            continue
+        if fulfillment and getattr(handler, "matches_item", None):
+            continue # плагинам с привязкой товаров сделку отдаёт fulfillment.issue
         if skip_modules and (
             handler in modules_handlers
             or str(getattr(handler, "__module__", "")).startswith("modules.")
@@ -295,6 +292,12 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
             await handler(*args)
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке хендлера «{handler_name(handler)}» для ивента Playerok «{event.name}»: {Fore.WHITE}{e}")
+            logger.debug(traceback.format_exc())
+    if fulfillment:
+        try:
+            await fulfillment.issue(args[1])
+        except Exception as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при выдаче товара по сделке {args[1].deal.id}: {Fore.WHITE}{e}")
             logger.debug(traceback.format_exc())
 
 _playerok_routers: list = []

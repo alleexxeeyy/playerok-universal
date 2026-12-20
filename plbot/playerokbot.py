@@ -394,7 +394,7 @@ class PlayerokBot:
             return mess
         except Exception as e:
             if sensitive:
-                logger.error("Ошибка отправки приватного сообщения в чат %s (%s)", chat_id, type(e).__name__)
+                logger.error(f"{Fore.LIGHTRED_EX}Ошибка при отправке сообщения в чат {chat_id}: {Fore.WHITE}{e.__class__.__name__}") # текст не пишем — в нём данные покупателя
                 return None
             preview = (text or "").replace("\n", " ").strip() + (f", Изображения ({len(images)})" if images else "")
             logger.error(
@@ -1653,14 +1653,8 @@ class PlayerokBot:
             ))
                 
         if getattr(event, "_delivery_reserved", False):
-            return
+            return # товар подходит сразу нескольким исполнителям — ядро уже сообщило продавцу
 
-        if getattr(event, "_delivery_token", None):
-            await asyncio.to_thread(self.fulfillment.builtin, event)
-        else:
-            self._auto_deliver(event)
-
-    def _auto_deliver(self, event):
         # привязки по фразам сверяются с названием — без него выдача молча пропустится
         if not event.deal.item.name:
             try: event.deal.item = self.account.get_item(event.deal.item.id)
@@ -1723,8 +1717,6 @@ class PlayerokBot:
                     f"{Fore.YELLOW}Сделка подтверждена автоматически "
                     f"{Fore.WHITE}(https://playerok.com/deal/{event.deal.id})"
                 )
-
-        return delivered
 
     async def _on_item_paid(self, event: ItemPaidEvent):
         if event.deal.user.id == self.account.id:
@@ -1866,8 +1858,8 @@ class PlayerokBot:
 
         try:
             await asyncio.to_thread(self.fulfillment.start)
-        except Exception:
-            logger.exception("Не удалось подготовить очередь сделок")
+        except Exception as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Не удалось подготовить проверку сделок плагинов: {Fore.WHITE}{e}")
         if not await self._start_v2_engine():
             async def listener_loop():
                 listener = EventListener(self.account)

@@ -72,7 +72,12 @@ MENU_SECTIONS = DataFile(
     path="bot_data/menu_sections.json",
     default={}
 )
-SYSTEM_DATA = [BOOT_MARKER, OWNER_LINK, ACCESS_REQUESTS, DISABLED_MODULES, DELIVERY_PENDING, MENU_SECTIONS]
+DEALS = DataFile(
+    name="deals",
+    path="bot_data/deals.json",
+    default={}
+)
+SYSTEM_DATA = [BOOT_MARKER, OWNER_LINK, ACCESS_REQUESTS, DISABLED_MODULES, DELIVERY_PENDING, MENU_SECTIONS, DEALS]
 
 
 def get_json(path: str, default: dict | list) -> dict:

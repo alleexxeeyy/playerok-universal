@@ -147,7 +147,7 @@ class Fulfillment:
         seller = self.seller()
         if name_of(deal.direction) != "OUT" or not deal.item or deal.item.id != item_id:
             return False
-        if not deal.chat or str(deal.chat.id) != str(chat_id):
+        if not deal.chat or not deal.chat.id or str(deal.chat.id) != str(chat_id):
             return False
         if name_of(deal.status) == "ROLLED_BACK" or deal.has_problem:
             return False
@@ -203,23 +203,23 @@ class Fulfillment:
             return
         name, fn = selected
         if hasattr(fn, "recovery"):
-            await self.deliver(self.seller(), name, fn, event.deal, event.chat)
+            await self.deliver(self.seller(), name, fn, event.deal, event.chat, live=True)
         else:
             await fn(self.bot, event) # плагин без своей истории получает сделку как в 1.x
 
-    async def deliver(self, seller, name, fn, deal, chat, new=False):
+    async def deliver(self, seller, name, fn, deal, chat, new=False, live=False):
         key = seller, deal.id
         with self.lock:
             if key in self.busy:
                 return
             self.busy.add(key)
         try:
-            await self._deliver(seller, name, fn, deal, chat, new)
+            await self._deliver(seller, name, fn, deal, chat, new, live)
         finally:
             with self.lock:
                 self.busy.discard(key)
 
-    async def _deliver(self, seller, name, fn, deal, chat, new):
+    async def _deliver(self, seller, name, fn, deal, chat, new, live):
         row = await asyncio.to_thread(deals.get, seller, deal.id)
         if row is None:
             state = "waiting"
@@ -234,6 +234,8 @@ class Fulfillment:
         state = row.get("state")
         if state not in ("waiting", "review", "approved"):
             return
+        if live and row.get("tries") and self.later.get(deal.id, 0) > time.monotonic():
+            return # плагин уже отказался — повтор события не торопит следующую попытку
         if row.get("plugin") != name or row.get("item") not in ("", deal.item.id):
             await self.warn(seller, deal.id, "Изменился товар или плагин выдачи", deal.item.id)
             return

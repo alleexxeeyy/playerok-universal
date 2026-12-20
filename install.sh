@@ -7,6 +7,7 @@
 set -e
 
 BOT_NAME="playerokuniversal"
+SERVICE="$BOT_NAME"
 BOT_DIR="/root/playerokuniversal"
 BOT_FILE="bot.py"
 REPO="alleexxeeyy/playerok-universal"
@@ -37,6 +38,137 @@ success() { echo -e "  ${CHECK}  $1"; }
 warn()    { echo -e "  ${YELLOW}⚠${NC}  $1"; }
 error()   { echo -e "\n  ${CROSS}  ${RED}${BOLD}$1${NC}\n"; exit 1; }
 step()    { echo -e "\n  ${BOLD}${WHITE}$1${NC}"; echo -e "  ${GRAY}$(printf '─%.0s' {1..44})${NC}"; }
+
+finish_release() {
+  local result=$? name
+  trap - EXIT
+  if (( result != 0 )) && [[ -d "$STAGE/old" ]]; then
+    echo "Обновление не удалось, возвращаю прежние файлы" >&2
+    if [[ "$STARTED" == true ]]; then
+      systemctl stop "$SERVICE" || { echo "Не удалось остановить бота. Копия осталась в $STAGE" >&2; exit 1; }
+    fi
+    for name in "${CHANGED[@]}"; do
+      if [[ -e "$STAGE/old/$name" || -L "$STAGE/old/$name" ]]; then
+        if [[ -e "$BOT_DIR/$name" ]]; then mv "$BOT_DIR/$name" "$STAGE/failed/$name"; fi
+        mv "$STAGE/old/$name" "$BOT_DIR/$name"
+      elif [[ ! -e "$SOURCE/$name" ]]; then
+        mv "$BOT_DIR/$name" "$STAGE/failed/$name"
+      fi
+    done
+    if [[ -d "$STAGE/venv" ]]; then
+      mv "$BOT_DIR/venv" "$STAGE/failed/venv"
+      mv "$STAGE/venv" "$BOT_DIR/venv"
+    fi
+    if [[ "$WAS_ACTIVE" == true ]]; then
+      systemctl start "$SERVICE" || echo "Не удалось запустить прежнюю версию. Проверьте pluniversal log" >&2
+    fi
+  fi
+  rm -rf -- "$STAGE"
+  exit "$result"
+}
+
+prepare_release() {
+  local url roots name
+  set -o pipefail
+  mkdir -p "$BOT_DIR"
+  if command -v flock >/dev/null; then
+    exec 9<"$BOT_DIR"
+    flock -n 9 || { echo "Обновление уже выполняется" >&2; exit 1; }
+  fi
+  STAGE=$(mktemp -d "$BOT_DIR.update.XXXXXXXX")
+  trap finish_release EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  RELEASE_FILES=(.templates core playerokapi plbot tgbot bot.py bootstrap.py data.py settings.py updater.py utils.py
+                 requirements.txt install.sh install.bat install_mac.command start.bat start_mac.command LICENSE README.md __init__.py)
+  if [[ -n "${1:-}" ]]; then
+    mkdir -p "$STAGE/unpacked/local"
+    for name in "${RELEASE_FILES[@]}"; do
+      [[ -e "$1/$name" ]] || continue
+      cp -a "$1/$name" "$STAGE/unpacked/local/"
+    done
+  else
+    url=$(curl -fsSL --max-time 30 "https://api.github.com/repos/alleexxeeyy/playerok-universal/releases/latest" |
+      sed -n 's/.*"zipball_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    if [[ "$url" != https://api.github.com/repos/alleexxeeyy/playerok-universal/zipball/* ]]; then
+      echo "Не удалось получить ссылку на последний релиз Playerok Universal" >&2
+      exit 1
+    fi
+    curl -fsSL --max-time 180 "$url" -o "$STAGE/bot.zip"
+    unzip -q "$STAGE/bot.zip" -d "$STAGE/unpacked"
+  fi
+  roots=("$STAGE"/unpacked/*)
+  SOURCE=${roots[0]}
+  if [[ ${#roots[@]} != 1 || ! -d "$SOURCE" || -n "$(find "$SOURCE" -type l -print -quit)" ]]; then
+    echo "Неверная структура архива Playerok Universal" >&2
+    exit 1
+  fi
+  for name in bot.py __init__.py data.py settings.py updater.py utils.py requirements.txt core/modules.py \
+              plbot/playerokbot.py tgbot/telegrambot.py playerokapi/__init__.py; do
+    if [[ ! -f "$SOURCE/$name" || ! -s "$SOURCE/$name" ]]; then
+      echo "В архиве отсутствует или пуст файл $name" >&2
+      exit 1
+    fi
+  done
+  if grep -q '^import bootstrap' "$SOURCE/bot.py" && [[ ! -s "$SOURCE/bootstrap.py" ]]; then
+    echo "В архиве отсутствует bootstrap.py" >&2
+    exit 1
+  fi
+}
+
+install_release() {
+  local name state
+  PYTHONPYCACHEPREFIX="$STAGE/pycache" python3.12 -m compileall -q "$SOURCE"
+  STARTED=false
+  WAS_ACTIVE=false
+  CHANGED=()
+  if [[ -L "$BOT_DIR/venv" ]]; then
+    echo "venv ссылается на внешнее окружение. Проверьте путь перед обновлением" >&2
+    exit 1
+  fi
+  mkdir "$STAGE/old" "$STAGE/failed"
+  if [[ -f "$SERVICE_FILE" ]]; then
+    state=$(systemctl show "$SERVICE" -p ActiveState --value)
+    case "$state" in
+      active|activating|reloading)
+        systemctl stop "$SERVICE"
+        WAS_ACTIVE=true
+        ;;
+      deactivating) systemctl stop "$SERVICE" ;;
+    esac
+  fi
+  if [[ -d "$BOT_DIR/venv" ]]; then
+    cp -a "$BOT_DIR/venv" "$STAGE/venv-copy"
+    mv "$STAGE/venv-copy" "$STAGE/venv"
+  fi
+  if [[ ! -x "$BOT_DIR/venv/bin/python" || ! -f "$BOT_DIR/venv/bin/pip" ]]; then
+    python3.12 -m venv "$BOT_DIR/venv"
+  fi
+  sed '/^-i /d; /^--index-url/d; /^--extra-index-url/d; / -i http/d' "$SOURCE/requirements.txt" > "$STAGE/requirements.txt"
+  "$BOT_DIR/venv/bin/python" -m pip install -r "$STAGE/requirements.txt" -q -i https://pypi.org/simple
+
+  # Архив может содержать чужие настройки и модули.
+  for name in "${RELEASE_FILES[@]}"; do
+    [[ -e "$SOURCE/$name" ]] || continue
+    CHANGED+=("$name")
+    if [[ -e "$BOT_DIR/$name" || -L "$BOT_DIR/$name" ]]; then
+      mv "$BOT_DIR/$name" "$STAGE/old/$name"
+    fi
+    mv "$SOURCE/$name" "$BOT_DIR/$name"
+  done
+}
+
+start_release() {
+  local restarts
+  STARTED=true
+  systemctl start "$SERVICE"
+  restarts=$(systemctl show "$SERVICE" -p NRestarts --value)
+  sleep 6
+  if ! systemctl is-active --quiet "$SERVICE" || [[ "$(systemctl show "$SERVICE" -p NRestarts --value)" != "$restarts" ]]; then
+    echo "Бот не запустился. Проверьте pluniversal log" >&2
+    exit 1
+  fi
+}
 
 clear
 
@@ -76,35 +208,13 @@ echo -e "  ${CYAN}${BOLD}2${NC}  ${WHITE}Использовать файлы с 
 echo ""
 read -rp "$(echo -e "  ${CYAN}›${NC} Ваш выбор [1/2]: ")" SOURCE_CHOICE
 
+STAGE=""
+WAS_ACTIVE=false
 case "$SOURCE_CHOICE" in
   1)
     echo ""
     info "Скачиваю последний релиз с GitHub..."
-    LATEST_URL=$(curl -s "https://api.github.com/repos/alleexxeeyy/playerok-universal/releases/latest" | grep '"zipball_url"' | cut -d'"' -f4)
-    if [[ -z "$LATEST_URL" ]]; then
-      # Нет релизов — берём архив main ветки
-      LATEST_URL="https://github.com/alleexxeeyy/playerok-universal/archive/refs/heads/main.zip"
-      info "Релизов нет — скачиваю main ветку..."
-    fi
-    curl -sL "$LATEST_URL" -o /tmp/bot_update.zip
-    # Сохраняем конфиг если он есть
-    if [[ -d "/root/playerokuniversal/bot_settings" ]]; then
-      cp -r "/root/playerokuniversal/bot_settings" /tmp/bot_settings_backup
-    fi
-    # Распаковываем во временную папку
-    rm -rf /tmp/bot_extract
-    unzip -q /tmp/bot_update.zip -d /tmp/bot_extract
-    EXTRACTED=$(ls /tmp/bot_extract | head -1)
-    # Переносим файлы, сохраняя bot_settings
-    rm -rf "/root/playerokuniversal"
-    mv "/tmp/bot_extract/$EXTRACTED" "/root/playerokuniversal"
-    # Восстанавливаем конфиг
-    if [[ -d "/tmp/bot_settings_backup" ]]; then
-      cp -r /tmp/bot_settings_backup "/root/playerokuniversal/bot_settings"
-      rm -rf /tmp/bot_settings_backup
-    fi
-    rm -f /tmp/bot_update.zip
-    success "Бот скачан и установлен в /root/playerokuniversal"
+    prepare_release
     ;;
   2)
     echo ""
@@ -114,7 +224,10 @@ case "$SOURCE_CHOICE" in
     if [[ ! -d "$CUSTOM_DIR" ]]; then
       error "Папка не найдена: $CUSTOM_DIR"
     fi
-    if [[ "$CUSTOM_DIR" != "$BOT_DIR" ]]; then
+    if [[ -d "$BOT_DIR" && ! "$CUSTOM_DIR" -ef "$BOT_DIR" ]]; then
+      info "Обновляю файлы бота из $CUSTOM_DIR..."
+      prepare_release "$CUSTOM_DIR"
+    elif [[ ! -d "$BOT_DIR" ]]; then
       info "Копирую файлы из $CUSTOM_DIR..."
       cp -r "$CUSTOM_DIR/." "$BOT_DIR"
       success "Файлы скопированы в $BOT_DIR"
@@ -127,7 +240,7 @@ case "$SOURCE_CHOICE" in
     ;;
 esac
 
-if [[ ! -f "$BOT_DIR/$BOT_FILE" ]]; then
+if [[ -z "$STAGE" && ! -f "$BOT_DIR/$BOT_FILE" ]]; then
   error "Файл бота не найден: $BOT_DIR/$BOT_FILE"
 fi
 
@@ -155,42 +268,31 @@ else
   apt-get install -y python3.12-venv -qq
 fi
 
-# ── 5. Виртуальное окружение ─────────────────────────────────
-step "Виртуальное окружение"
-info "Подготовка окружения..."
-cd "$BOT_DIR"
-if [[ -d "venv" ]]; then
-  if [[ ! -f "venv/bin/pip" ]]; then
-    warn "Окружение повреждено — пересоздаю..."
-    rm -rf venv
-    $PYTHON -m venv venv
-    success "Виртуальное окружение пересоздано"
-  else
-    success "Окружение уже существует — пропускаю"
+# ── 5–6. Окружение и зависимости ───────────────────────────────
+step "Виртуальное окружение и зависимости"
+if [[ -n "$STAGE" ]]; then
+  install_release
+  success "Файлы бота и зависимости установлены"
+else
+  cd "$BOT_DIR"
+  if [[ ! -x venv/bin/python || ! -f venv/bin/pip ]]; then
+    "$PYTHON" -m venv venv
   fi
-else
-  $PYTHON -m venv venv
-  success "Виртуальное окружение создано"
-fi
-
-# ── 6. Зависимости ───────────────────────────────────────────
-step "Зависимости"
-if [[ -f "$BOT_DIR/requirements.txt" ]]; then
-  info "Устанавливаю пакеты из requirements.txt..."
-  # Убираем кастомные индексы из requirements.txt (китайские зеркала и т.д.)
-  sed -i '/^-i /d; /^--index-url/d; /^--extra-index-url/d; / -i http/d' "$BOT_DIR/requirements.txt"
-  "$BOT_DIR/venv/bin/pip" install --upgrade pip -q -i https://pypi.org/simple
-  "$BOT_DIR/venv/bin/pip" install -r "$BOT_DIR/requirements.txt" -q -i https://pypi.org/simple
-  success "Все зависимости установлены"
-else
-  warn "requirements.txt не найден — пропускаю"
+  if [[ -f requirements.txt ]]; then
+    sed -i '/^-i /d; /^--index-url/d; /^--extra-index-url/d; / -i http/d' requirements.txt
+    "$BOT_DIR/venv/bin/python" -m pip install -r requirements.txt -q -i https://pypi.org/simple
+    success "Все зависимости установлены"
+  else
+    warn "requirements.txt не найден — пропускаю"
+  fi
 fi
 
 # ── 7. Wrapper-скрипт ────────────────────────────────────────
 step "Настройка запуска"
-info "Создаю wrapper-скрипт..."
+if [[ ! -s "$BOT_DIR/run.sh" ]]; then
+  info "Создаю wrapper-скрипт..."
 
-cat > "${BOT_DIR}/run.sh" << 'WRAPPER'
+  cat > "${BOT_DIR}/run.sh" << 'WRAPPER'
 #!/bin/bash
 export PYTHONUNBUFFERED=1
 export TERM=xterm-256color
@@ -213,13 +315,15 @@ runpy.run_path('/root/playerokuniversal/bot.py', run_name='__main__')
 PYEOF
 WRAPPER
 
-chmod +x "${BOT_DIR}/run.sh"
-success "Wrapper-скрипт создан"
+  chmod +x "$BOT_DIR/run.sh"
+  success "Wrapper-скрипт создан"
+fi
 
 # ── 8. Systemd-сервис ────────────────────────────────────────
-info "Создаю systemd-сервис..."
+if [[ ! -s "$SERVICE_FILE" ]]; then
+  info "Создаю systemd-сервис..."
 
-cat > "$SERVICE_FILE" << EOF
+  cat > "$SERVICE_FILE" << EOF
 [Unit]
 Description=Telegram Bot - Playerok Universal
 After=network.target
@@ -241,14 +345,20 @@ Environment=TERM=xterm-256color
 WantedBy=multi-user.target
 EOF
 
-success "Systemd-сервис зарегистрирован"
+  success "Systemd-сервис зарегистрирован"
+fi
 
 # ── 9. Команда pluniversal ───────────────────────────────────
-info "Устанавливаю команду '${CMD}'..."
-
-cat > /usr/local/bin/$CMD << 'BOTCMD'
-#!/bin/bash
+install_command() (
+  local dest="/usr/local/bin/$CMD" tmp
+  tmp=$(mktemp "$dest.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  {
+    echo '#!/bin/bash'
+    declare -f finish_release prepare_release install_release start_release
+    cat << 'BOTCMD'
 SERVICE="playerokuniversal"
+SERVICE_FILE="/etc/systemd/system/$SERVICE.service"
 BOT_DIR="/root/playerokuniversal"
 CONFIG="$BOT_DIR/bot_settings/config.json"
 
@@ -388,29 +498,12 @@ configure_config()
     echo ""
     ;;
   update)
+    set -e
     echo ""
     echo -e "  ${CYAN}⬇${NC}  Скачиваю последний релиз с GitHub..."
-    LATEST_URL=$(curl -s "https://api.github.com/repos/alleexxeeyy/playerok-universal/releases/latest" | grep '"zipball_url"' | cut -d'"' -f4)
-    if [[ -z "$LATEST_URL" ]]; then
-      LATEST_URL="https://github.com/alleexxeeyy/playerok-universal/archive/refs/heads/main.zip"
-    fi
-    curl -sL "$LATEST_URL" -o /tmp/bot_update.zip
-    if [[ -d "/root/playerokuniversal/bot_settings" ]]; then
-      cp -r "/root/playerokuniversal/bot_settings" /tmp/bot_settings_backup
-    fi
-    rm -rf /tmp/bot_extract
-    unzip -q /tmp/bot_update.zip -d /tmp/bot_extract
-    EXTRACTED=$(ls /tmp/bot_extract | head -1)
-    rm -rf "/root/playerokuniversal"
-    mv "/tmp/bot_extract/$EXTRACTED" "/root/playerokuniversal"
-    if [[ -d "/tmp/bot_settings_backup" ]]; then
-      cp -r /tmp/bot_settings_backup "/root/playerokuniversal/bot_settings"
-      rm -rf /tmp/bot_settings_backup
-    fi
-    rm -f /tmp/bot_update.zip
-    echo -e "  ${CYAN}◈${NC}  Обновляю зависимости..."
-    /root/playerokuniversal/venv/bin/pip install -r /root/playerokuniversal/requirements.txt -q
-    systemctl restart "$SERVICE"
+    prepare_release
+    install_release
+    start_release
     echo ""
     echo -e "  ${GREEN}✔${NC}  Бот обновлён и перезапущен"
     echo -e "  ${GRAY}Логи:${NC} pluniversal log"
@@ -447,9 +540,11 @@ configure_config()
     ;;
 esac
 BOTCMD
-
-chmod +x /usr/local/bin/$CMD
-success "Команда '${CMD}' установлена"
+  } > "$tmp"
+  bash -n "$tmp"
+  chmod +x "$tmp"
+  mv -f "$tmp" "$dest"
+)
 
 # ── 10. Автозапуск ───────────────────────────────────────────
 step "Финальная настройка"
@@ -468,16 +563,15 @@ if [[ -f "$CONFIG_FILE" ]]; then
   fi
 fi
 
-if [[ "$CONFIGURED" == "true" ]]; then
+if [[ "$CONFIGURED" == "true" || "$WAS_ACTIVE" == true ]]; then
+  CONFIGURED=true
   info "Конфиг заполнен — запускаю бота..."
-  systemctl start "$BOT_NAME"
-  sleep 2
-  if systemctl is-active --quiet "$BOT_NAME"; then
-    success "Бот запущен!"
-  else
-    warn "Бот не запустился — проверьте логи: pluniversal log"
-  fi
+  start_release
+  success "Бот запущен!"
 fi
+
+install_command
+success "Команда '$CMD' установлена"
 
 # ── Итог ─────────────────────────────────────────────────────
 echo ""

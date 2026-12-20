@@ -16,6 +16,7 @@ logger = getLogger("universal.fulfillment")
 SCAN_INTERVAL = 600
 RETRY_INTERVAL = 300
 REQUEST_PAUSE = 0.5
+TRIES = 3 # столько раз отдаём сделку плагину, если он её не взял, потом пишем продавцу
 CLOSED = ("SENT", "CONFIRMED", "CONFIRMED_AUTOMATICALLY", "ROLLED_BACK")
 _warned = set()
 
@@ -106,6 +107,7 @@ class Fulfillment:
         self.busy = set()
         self.later = {} # сделка → когда снова проверять
         self.account_id = None
+        self.plugins = None
         self.cursor = None
         self.next_scan = 0
 
@@ -183,7 +185,7 @@ class Fulfillment:
             except Exception as e:
                 # плагину сделку отдаст обход, остальные хендлеры работают как обычно
                 logger.warning(f"{Fore.LIGHTYELLOW_EX}Не удалось проверить товар сделки {deal.id}, проверю позже: {Fore.WHITE}{e}")
-                chat = str(event.chat.id) if event.chat else ""
+                chat = str(event.chat.id) if event.chat and event.chat.id else ""
                 await asyncio.to_thread(deals.add, seller, deal.id, item=getattr(deal.item, "id", None) or "", chat=chat)
                 return
             if problem:
@@ -224,7 +226,7 @@ class Fulfillment:
             if new and needs_review(getattr(deal, "created_at", None), await asyncio.to_thread(deals.boundary, seller, name)):
                 state = "review"
             row = await asyncio.to_thread(deals.add, seller, deal.id, plugin=name, item=deal.item.id,
-                                          chat=str(chat.id) if chat else "", state=state)
+                                          chat=str(chat.id) if chat and chat.id else "", state=state)
         elif row.get("state") == "lookup":
             if not await asyncio.to_thread(deals.change, seller, deal.id, "lookup", "waiting", plugin=name, item=deal.item.id):
                 return
@@ -261,9 +263,17 @@ class Fulfillment:
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Плагин {name} не принял сделку {deal.id}: {Fore.WHITE}{e}")
             logger.debug("Ошибка плагина при выдаче", exc_info=True)
-            await self.warn(seller, deal.id, f"Плагин {name} не принял заказ из-за ошибки", deal.item.id)
+        # плагин мог упасть уже после того, как записал заказ, или отказаться без ошибки — смотрим, знает ли он сделку
+        result = await asyncio.to_thread(status, fn, deal.id)
+        if result and result[0]:
+            await asyncio.to_thread(deals.change, seller, deal.id, state, "done")
             return
-        await asyncio.to_thread(deals.change, seller, deal.id, state, "done")
+        tries = int(row.get("tries") or 0) + 1
+        if tries >= TRIES:
+            await self.warn(seller, deal.id, f"Плагин {name} не взял заказ", deal.item.id)
+            return
+        await asyncio.to_thread(deals.change, seller, deal.id, state, state, tries=tries)
+        self.later[deal.id] = time.monotonic() + RETRY_INTERVAL
 
     async def ask(self, seller, name, deal, token):
         from tgbot.callback_handlers.recovery import review_keyboard
@@ -344,6 +354,10 @@ class Fulfillment:
         if name_of(deal.direction) != "OUT" or not deal.user or deal.user.id == seller:
             return False
         if name_of(deal.status) in CLOSED:
+            if row and row.get("state") in ("waiting", "approved") and name_of(deal.status) != "ROLLED_BACK":
+                # плагин сделку так и не взял, а её уже закрыли (например, автоподтверждение) — товар мог не уйти
+                await self.warn(seller, deal.id, "Сделку закрыли до того, как плагин выдал товар", row.get("item") or "")
+                return
             if row:
                 await asyncio.to_thread(deals.change, seller, deal.id, row.get("state"), "skipped")
             return False
@@ -358,6 +372,9 @@ class Fulfillment:
             await self.warn(seller, deal.id, problem, deal.item.id)
             return
         if not selected:
+            if row and row.get("state") in ("waiting", "approved"):
+                await self.warn(seller, deal.id, f"Товар больше не выдаёт плагин {row.get('plugin')}", deal.item.id)
+                return
             if row:
                 await asyncio.to_thread(deals.change, seller, deal.id, row.get("state"), "skipped")
             return False
@@ -370,17 +387,23 @@ class Fulfillment:
         registered, _ = handlers()
         seller = self.seller()
         if seller != self.account_id:
-            self.account_id, self.cursor, self.next_scan, self.later = seller, None, 0, {}
+            self.account_id, self.cursor, self.next_scan, self.plugins = seller, None, 0, None
+        recovery = {name: fn for name, fn in registered.items() if hasattr(fn, "recovery")}
+        if set(registered) != self.plugins:
+            # включили или выключили плагин: сделки «не для плагинов» смотрим заново, а у выключенного сбрасываем границу —
+            # что оплачено, пока он был выключен, решает продавец
+            self.plugins = set(registered)
+            self.later = {deal_id: at for deal_id, at in self.later.items() if at != float("inf")}
+            await asyncio.to_thread(deals.keep_plugins, seller, recovery)
+            for name in recovery:
+                await asyncio.to_thread(deals.boundary, seller, name)
         warn_unknown()
         for deal_id in await asyncio.to_thread(deals.pending, seller):
             if self.stopped(seller):
                 return
             await self.check(seller, deal_id, registered)
-        recovery = {name: fn for name, fn in registered.items() if hasattr(fn, "recovery")}
         if not recovery or self.next_scan > time.monotonic():
             return
-        for name in recovery:
-            await asyncio.to_thread(deals.boundary, seller, name) # плагин могли включить на ходу
         cursors = set()
         while not self.stopped(seller):
             page = await asyncio.to_thread(self.bot.account.get_deals, statuses=[ItemDealStatuses.PAID],

@@ -45,6 +45,14 @@ def boundary(seller: str, plugin: str) -> str:
         return _account(deals, seller)["plugins"].setdefault(plugin, now())
 
 
+def keep_plugins(seller: str, names):
+    # граница выключенного плагина сбрасывается — после включения отсчёт начнётся заново
+    with data.edit("deals", SYSTEM_DATA) as deals:
+        plugins = _account(deals, seller)["plugins"]
+        for name in [name for name in plugins if name not in names]:
+            del plugins[name]
+
+
 def get(seller: str, deal_id: str) -> dict | None:
     deal = _saved(seller).get(deal_id)
     return deal if isinstance(deal, dict) else None
@@ -122,6 +130,10 @@ def clean():
             if not isinstance(saved, dict):
                 continue
             for deal_id, deal in list(saved.items()):
-                date = parse_date(deal.get("date")) if isinstance(deal, dict) else None
-                if not date or date < limit:
+                if not isinstance(deal, dict):
+                    del saved[deal_id]
+                    continue
+                # незакрытые не удаляем: без записи оплаченная сделка снова ушла бы плагину
+                date = parse_date(deal.get("date"))
+                if deal.get("state") in ("done", "skipped") and (not date or date < limit):
                     del saved[deal_id]

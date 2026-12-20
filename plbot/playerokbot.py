@@ -259,25 +259,40 @@ class PlayerokBot:
 
     def msg(self, message_name: str, messages_config_name: str = "messages", 
             messages_data: dict = DATA, **kwargs) -> str | None:
-        kwargs["account"] = msg_account(self.account.profile)
-
-        messages = sett.get(messages_config_name, messages_data) or {}
-        mess = messages.get(message_name, {})
-        if not mess.get("enabled"):
-            return None
-        
-        message_lines: list[str] = mess.get("text", [])
-        if not message_lines:
-            return f"Сообщение {message_name} пустое"
-        
         try:
-            msg = self._format_msg_text("\n".join(message_lines), **kwargs)
-            return msg
-        except:
-            pass
-        
-        return f"Не удалось получить сообщение {message_name}"
-        
+            messages = sett.get(messages_config_name, messages_data) or {}
+            mess = messages.get(message_name, {})
+            if not mess.get("enabled"):
+                return None
+            lines = mess.get("text")
+            if not isinstance(lines, list):
+                raise TypeError
+            event = kwargs.pop("_deal_event", None)
+            if event is not None:
+                deal = msg_deal(event.deal)
+                chat = msg_chat(event.chat)
+                user = deal.user
+                if user == "-" or not user or user.username == "-":
+                    user = msg_user_from_chat(event.chat) or user
+                deal.user = chat.user = user
+                kwargs.update(user=user, chat=chat, deal=deal, item=deal.item)
+            kwargs["account"] = msg_account(self.account.profile)
+            text = self._format_msg_text("\n".join(lines), **kwargs)
+            if text.strip():
+                return text
+            reason = "пустой текст"
+        except Exception as e:
+            reason = type(e).__name__
+
+        logger.error(f"{Fore.LIGHTRED_EX}Не удалось подготовить сообщение {message_name}: {Fore.WHITE}{reason}")
+        try:
+            self.log_to_tg(log_text(
+                f"⚠️ Сообщение {esc(message_name)} не отправлено ({reason}). Проверьте текст в настройках сообщений."
+            ))
+        except Exception as e:
+            logger.error(f"{Fore.LIGHTRED_EX}Не удалось уведомить в Telegram: {Fore.WHITE}{type(e).__name__}")
+        return None
+
     def _do_call_event(self, last_time, interval):
         last_time = to_timestamp(last_time)
         return last_time is None or time.time() >= last_time + interval
@@ -1294,13 +1309,7 @@ class PlayerokBot:
             except Exception as e:
                 logger.error(f"{Fore.LIGHTRED_EX}Не удалось вернуть сделку {event.deal.id} покупателя из чёрного списка: {Fore.WHITE}{e}")
             if refunded:
-                self.send_message(event.chat.id, self.msg(
-                    "blacklist_deal_refunded",
-                    user=msg_user_from_chat(event.chat),
-                    chat=msg_chat(event.chat),
-                    deal=msg_deal(event.deal),
-                    item=msg_item(event.deal.item)
-                ))
+                self.send_message(event.chat.id, self.msg("blacklist_deal_refunded", _deal_event=event))
 
         logger.warning(
             f"{Fore.LIGHTRED_EX}Сделка {event.deal.id} от покупателя {Fore.LIGHTWHITE_EX}{event.deal.user.username} "
@@ -1433,14 +1442,7 @@ class PlayerokBot:
 
         if is_blacklisted(self.deal_username(event)):
             return
-        self.send_message(event.chat.id, self.msg(
-            "new_review", 
-            user=msg_user_from_chat(event.chat),
-            chat=msg_chat(event.chat),
-            deal=msg_deal(event.deal),
-            item=msg_item(event.deal.item),
-            review_rating=event.deal.review.rating
-        ))
+        self.send_message(event.chat.id, self.msg("new_review", _deal_event=event, review_rating=event.deal.review.rating))
 
     async def _on_new_problem(self, event: ItemPaidEvent):
         if event.deal.user.id == self.account.id:
@@ -1448,13 +1450,7 @@ class PlayerokBot:
 
         self.log_new_problem(event.deal)
         if not is_blacklisted(self.deal_username(event)):
-            self.send_message(event.chat.id, self.msg(
-                "deal_has_problem", 
-                user=msg_user_from_chat(event.chat),
-                chat=msg_chat(event.chat),
-                deal=msg_deal(event.deal),
-                item=msg_item(event.deal.item)
-            ))
+            self.send_message(event.chat.id, self.msg("deal_has_problem", _deal_event=event))
 
         if self._notify_enabled("new_problem"):
             self.log_to_tg(
@@ -1470,25 +1466,13 @@ class PlayerokBot:
         if event.deal.user.id == self.account.id or is_blacklisted(self.deal_username(event)):
             return
         
-        self.send_message(event.chat.id, self.msg(
-            "deal_confirmed", 
-            user=msg_user_from_chat(event.chat),
-            chat=msg_chat(event.chat),
-            deal=msg_deal(event.deal),
-            item=msg_item(event.deal.item)
-        ))
+        self.send_message(event.chat.id, self.msg("deal_confirmed", _deal_event=event))
 
     async def _on_deal_rolled_back(self, event: DealRolledBackEvent):
         if event.deal.user.id == self.account.id or is_blacklisted(self.deal_username(event)):
             return
         
-        self.send_message(event.chat.id, self.msg(
-            "deal_refunded", 
-            user=msg_user_from_chat(event.chat),
-            chat=msg_chat(event.chat),
-            deal=msg_deal(event.deal),
-            item=msg_item(event.deal.item)
-        ))
+        self.send_message(event.chat.id, self.msg("deal_refunded", _deal_event=event))
 
     def _deliver_piece(self, event: NewDealEvent, auto_delivery: dict) -> bool:
         username = event.deal.user.username or "?"
@@ -1634,23 +1618,11 @@ class PlayerokBot:
                 log_new_deal_kb(event.chat.id, event.deal.id)
             )
 
-        self.send_message(event.chat.id, self.msg(
-            "new_deal", 
-            user=msg_user_from_chat(event.chat),
-            chat=msg_chat(event.chat),
-            deal=msg_deal(event.deal),
-            item=msg_item(event.deal.item)
-        ))
+        self.send_message(event.chat.id, self.msg("new_deal", _deal_event=event))
         
         is_support_chat = event.chat.id in (self.account.system_chat_id, self.account.support_chat_id)
         if not is_support_chat and self._initialize_user(event.deal.user.id):
-            self.send_message(event.chat.id, self.msg(
-                "first_message", 
-                user=msg_user_from_chat(event.chat),
-                chat=msg_chat(event.chat),
-                deal=msg_deal(event.deal),
-                item=msg_item(event.deal.item)
-            ))
+            self.send_message(event.chat.id, self.msg("first_message", _deal_event=event))
                 
         if getattr(event, "_delivery_reserved", False):
             return # товар подходит сразу нескольким исполнителям — ядро уже сообщило продавцу
@@ -1750,13 +1722,7 @@ class PlayerokBot:
         if event.deal.user.id == self.account.id or is_blacklisted(self.deal_username(event)):
             return
         
-        self.send_message(event.chat.id, self.msg(
-            "deal_sent", 
-            user=msg_user_from_chat(event.chat),
-            chat=msg_chat(event.chat),
-            deal=msg_deal(event.deal),
-            item=msg_item(event.deal.item)
-        ))
+        self.send_message(event.chat.id, self.msg("deal_sent", _deal_event=event))
 
     async def _on_deal_status_changed(self, event: DealStatusChangedEvent):
         if event.deal.user.id == self.account.id:

@@ -1110,6 +1110,7 @@ class PlayerokBot:
         if not self._withdrawal_run_lock.acquire(blocking=False):
             return False, 0, Exception("Вывод уже создаётся, дождитесь окончания")
         balance = None
+        log_failure = logger.error
         try:
             schedule.mark_run(WITHDRAWAL)
             withdrawal = sett.get("config")["playerok"]["auto_withdrawal"]
@@ -1118,6 +1119,7 @@ class PlayerokBot:
 
             balance = self.account.profile.balance.withdrawable if self.account.profile.balance else 0
             if balance <= 500:
+                log_failure = logger.debug
                 raise Exception("Слишком маленький баланс. Транзакция должна быть на сумму от 500₽")
             
             if withdrawal["credentials_type"] == "card":
@@ -1155,7 +1157,7 @@ class PlayerokBot:
 
             return True, balance, None
         except Exception as e:
-            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при создании транзакции на вывод {balance}₽: {Fore.WHITE}{e}")
+            log_failure(f"{Fore.LIGHTRED_EX}Ошибка при создании транзакции на вывод {balance}₽: {Fore.WHITE}{e}")
             if self._notify_enabled("withdrawal_requested"):
                 self.log_to_tg(
                     log_text(
@@ -1260,7 +1262,7 @@ class PlayerokBot:
         # время переносим до старта циклов, иначе поднятие и вывод сработают как в первый раз
         try:
             if migrate_config_times(sett.get("config")):
-                logger.info(f"{Fore.LIGHTWHITE_EX}Время последнего поднятия и вывода перенесено в {SCHEDULE.path}")
+                logger.debug(f"Время последнего поднятия и вывода перенесено в {SCHEDULE.path}")
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Не удалось перенести время поднятия и вывода: {Fore.WHITE}{e}")
 
@@ -1839,7 +1841,7 @@ class PlayerokBot:
         engine = str(sett.get("config")["playerok"]["api"].get("engine") or "v2").lower()
         if engine != "v2" or self.runtime is not None:
             if engine != "v2":
-                logger.info(f"{Fore.LIGHTWHITE_EX}События Playerok — старый движок (legacy), выбран в конфиге")
+                logger.debug("События Playerok — старый движок (legacy), выбран в конфиге")
             return self.runtime is not None
         try:
             from plbot.runtime import PlayerokRuntime
@@ -1857,5 +1859,5 @@ class PlayerokBot:
             return False
         PlayerokBot.runtime = runtime
         PlayerokBot.client = runtime.client
-        logger.info(f"{Fore.LIGHTWHITE_EX}События Playerok — движок PlayerokAPI 2.0")
+        logger.debug("События Playerok — движок PlayerokAPI 2.0")
         return True

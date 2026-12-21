@@ -96,6 +96,7 @@ from .stored import StoredAttr, StoredCopies
 
 logger = getLogger("universal.playerok")
 STARTED_AT = time.time()
+_profile_lock = Lock()
 
 
 def get_playerok_bot() -> PlayerokBot | None:
@@ -231,7 +232,8 @@ class PlayerokBot:
     
     def refresh_account(self):
         try: 
-            self.account = self.playerok_account = self.account.get()
+            with _profile_lock:
+                self.account = self.playerok_account = self.account.get()
         except UnauthorizedError:
             # Playerok не принял куки и продлить сессию не вышло — без новых кук бот работать не сможет
             notify_pl_session_ended()
@@ -1116,9 +1118,14 @@ class PlayerokBot:
             schedule.mark_run(WITHDRAWAL)
             withdrawal = sett.get("config")["playerok"]["auto_withdrawal"]
             
-            self.account = self.account.get()
-
-            balance = self.account.profile.balance.withdrawable if self.account.profile.balance else None
+            with _profile_lock:
+                previous = self.account.profile
+                self.account = self.account.get()
+                profile = self.account.profile
+                # При ответе без User старый Account.get() оставляет прошлый профиль
+                if not profile or profile is previous or not profile.id or profile.id != self.account.id:
+                    raise ValueError("Не удалось обновить баланс аккаунта")
+            balance = profile.balance.withdrawable if profile.balance else None
             if type(balance) not in (int, float) or not math.isfinite(balance):
                 raise ValueError("Не удалось узнать доступный баланс")
             if balance <= 500:

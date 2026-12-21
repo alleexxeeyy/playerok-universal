@@ -212,8 +212,6 @@ class PlayerokRuntime:
             with self._pending_lock:
                 self._legacy_pending -= 1
                 if self._legacy_pending <= 0:
-                    if self._legacy_stuck:
-                        logger.info(f"{Fore.LIGHTWHITE_EX}Хендлеры Playerok догнали очередь событий")
                     self._legacy_stuck = False
 
     def _legacy_stack(self) -> str:
@@ -250,20 +248,11 @@ class PlayerokRuntime:
     async def _heartbeat(self):
         while True:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
-            try:
-                source = getattr(self.dispatcher, "_source", None)
-                queue = source._queue.qsize() if source is not None else None
-                busy = time.monotonic() - self.legacy_busy_since if self.legacy_busy_since else 0
-                last = f"{time.time() - self.last_event_at:.0f} сек. назад" if self.last_event_at else "ещё не было"
-                logger.debug(
-                    f"Пульс Playerok: последнее событие {last}, в очереди {queue}, "
-                    f"хендлеры 1.x заняты {busy:.0f} сек., пауз по 429 от старого API {gate.pauses_count()}, "
-                    f"запросов сейчас {gate.get_request_gate().active}"
-                )
+            since = self.legacy_busy_since
+            if since is not None:
+                busy = time.monotonic() - since
                 if busy > LEGACY_TIMEOUT:
                     logger.warning(f"{Fore.LIGHTYELLOW_EX}Хендлеры Playerok заняты одним событием уже {busy:.0f} сек.")
-            except Exception:
-                logger.debug(f"Ошибка пульса Playerok: {traceback.format_exc()}")
 
     def call(self, coro) -> Any:
         loop = self.loop

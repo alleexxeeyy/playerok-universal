@@ -2,6 +2,7 @@ from __future__ import annotations
 import sys
 import json
 import asyncio
+import math
 import time
 from datetime import datetime
 import pytz
@@ -18,6 +19,7 @@ from colorama import Fore
 
 from playerokapi.account import Account
 from playerokapi.enums import *
+from playerokapi.enums import TransactionProviderDirections
 from playerokapi.types import *
 from playerokapi.exceptions import *
 from playerokapi.listener.events import *
@@ -54,7 +56,7 @@ from core.text import esc, safe_error, render_template
 from core.proxy import parse_proxy, mask_proxy
 from settings import DATA, Settings as sett
 from logging import getLogger
-from data import Data as data, SYSTEM_DATA, SCHEDULE
+from data import Data as data, SYSTEM_DATA
 from utils import (
     get_current_bump_interval,
     get_current_bump_position,
@@ -1109,18 +1111,18 @@ class PlayerokBot:
     def request_withdrawal(self) -> bool:
         if not self._withdrawal_run_lock.acquire(blocking=False):
             return False, 0, Exception("Вывод уже создаётся, дождитесь окончания")
-        balance = None
-        log_failure = logger.error
+        failure = "Не удалось подготовить вывод средств"
         try:
             schedule.mark_run(WITHDRAWAL)
             withdrawal = sett.get("config")["playerok"]["auto_withdrawal"]
             
             self.account = self.account.get()
 
-            balance = self.account.profile.balance.withdrawable if self.account.profile.balance else 0
+            balance = self.account.profile.balance.withdrawable if self.account.profile.balance else None
+            if type(balance) not in (int, float) or not math.isfinite(balance):
+                raise ValueError("Не удалось узнать доступный баланс")
             if balance <= 500:
-                log_failure = logger.debug
-                raise Exception("Слишком маленький баланс. Транзакция должна быть на сумму от 500₽")
+                return False, 0, Exception("Для вывода нужно больше 500 ₽")
             
             if withdrawal["credentials_type"] == "card":
                 provider = TransactionProviderIds.BANK_CARD_RU
@@ -1137,6 +1139,16 @@ class PlayerokBot:
             else:
                 raise Exception("Не указаны реквизиты для вывода")
             
+            providers = self.account.get_transaction_providers(TransactionProviderDirections.OUT)
+            method = next((p for p in providers if p and p.id == provider), None)
+            limits = method.limits.outgoing if method and method.limits else None
+            minimum = limits.min if limits else None
+            if type(minimum) not in (int, float) or not math.isfinite(minimum) or minimum < 0:
+                raise ValueError("Не удалось узнать минимальную сумму вывода")
+            if balance < minimum:
+                return False, 0, Exception(f"Минимальная сумма вывода этим способом — {minimum} ₽")
+
+            failure = f"Ошибка при создании транзакции на вывод {balance}₽"
             trans = self.account.request_withdrawal(
                 provider=provider,
                 account=account,
@@ -1157,11 +1169,11 @@ class PlayerokBot:
 
             return True, balance, None
         except Exception as e:
-            log_failure(f"{Fore.LIGHTRED_EX}Ошибка при создании транзакции на вывод {balance}₽: {Fore.WHITE}{e}")
+            logger.error(f"{Fore.LIGHTRED_EX}{failure}: {Fore.WHITE}{e}")
             if self._notify_enabled("withdrawal_requested"):
                 self.log_to_tg(
                     log_text(
-                        f'❌ Ошибка при создании транзакции на вывод {balance}₽',
+                        f'❌ {failure}',
                         f"<blockquote>{esc(safe_error(e))}</blockquote>"
                     ),
                     destroy_kb()
@@ -1261,8 +1273,7 @@ class PlayerokBot:
 
         # время переносим до старта циклов, иначе поднятие и вывод сработают как в первый раз
         try:
-            if migrate_config_times(sett.get("config")):
-                logger.debug(f"Время последнего поднятия и вывода перенесено в {SCHEDULE.path}")
+            migrate_config_times(sett.get("config"))
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Не удалось перенести время поднятия и вывода: {Fore.WHITE}{e}")
 
@@ -1840,8 +1851,6 @@ class PlayerokBot:
     async def _start_v2_engine(self) -> bool:
         engine = str(sett.get("config")["playerok"]["api"].get("engine") or "v2").lower()
         if engine != "v2" or self.runtime is not None:
-            if engine != "v2":
-                logger.debug("События Playerok — старый движок (legacy), выбран в конфиге")
             return self.runtime is not None
         try:
             from plbot.runtime import PlayerokRuntime
@@ -1859,5 +1868,4 @@ class PlayerokBot:
             return False
         PlayerokBot.runtime = runtime
         PlayerokBot.client = runtime.client
-        logger.debug("События Playerok — движок PlayerokAPI 2.0")
         return True

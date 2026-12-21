@@ -740,7 +740,7 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
         await throw_float_message(
             state=state,
             message=callback.message,
-            text=templ.withdrawal_float_text(f"💸 Создаю <b>транзакцию на вывод средств</b>, ожидайте (см. консоль)..."),
+            text=templ.withdrawal_float_text("💸 Проверяю доступную сумму для вывода..."),
             reply_markup=templ.back_kb(calls.MenuNavigation(to="withdrawal").pack()),
             callback=callback
         )

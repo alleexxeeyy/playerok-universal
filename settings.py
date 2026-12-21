@@ -103,7 +103,8 @@ CONFIG = SettingsFile(
             "bot": {
                 "password": "",
                 "signed_users": [],
-                "signed_chats": []
+                "signed_chats": [],
+                "access_requests": True
             }
         },
         "updates": {

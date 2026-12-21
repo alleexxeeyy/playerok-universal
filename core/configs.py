@@ -37,7 +37,8 @@ SECRET_PATHS = [
 ]
 KEEP_ALWAYS = [
     ("telegram", "bot", "signed_users"),
-    ("telegram", "bot", "signed_chats")
+    ("telegram", "bot", "signed_chats"),
+    ("telegram", "bot", "access_requests")
 ]
 
 

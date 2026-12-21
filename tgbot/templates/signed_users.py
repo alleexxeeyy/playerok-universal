@@ -3,17 +3,22 @@ import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from settings import Settings as sett
+from core.access import requests_enabled
 
 from .. import callback_datas as calls
 
-                    
+
 def signed_users_text():
     config = sett.get("config")
     signed_users = config["telegram"]["bot"]["signed_users"]
 
+    if requests_enabled():
+        hint = "Чтобы дать доступ человеку, добавьте его кнопками ниже или попросите написать боту /start — вам придёт запрос."
+    else:
+        hint = "Запросы доступа выключены — незнакомцам бот отвечает отказом. Дать доступ можно кнопками ниже: по ID или из контактов."
     return (
         "<b>🔑 Авторизации</b>"
-        "\n<blockquote><b>(?)</b> Чтобы дать доступ человеку, добавьте его кнопками ниже или попросите написать боту /start — вам придёт запрос.</blockquote>"
+        f"\n<blockquote><b>(?)</b> {hint}</blockquote>"
         f"\n\nВсего <b>{len(signed_users)}</b> юзеров:"
     )
 
@@ -63,6 +68,11 @@ async def signed_users_kb(page=0):
         InlineKeyboardButton(text="➕ Добавить по ID", callback_data="add_signed_user_id"),
         InlineKeyboardButton(text="👤 Из контактов", callback_data="pick_signed_user")
     ])
+    # в кнопке — нужное значение, а не «переключить»: старый экран не включит обратно выключенное из запроса
+    if requests_enabled():
+        rows.append([InlineKeyboardButton(text="📨 Запросы доступа: ✅", callback_data="disable_access_requests")])
+    else:
+        rows.append([InlineKeyboardButton(text="📨 Запросы доступа: ❌", callback_data="enable_access_requests")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=calls.MenuNavigation(to="default").pack())])
 
     kb = InlineKeyboardMarkup(inline_keyboard=rows)

@@ -7,7 +7,7 @@ from aiogram.types import (
     KeyboardButtonRequestUsers
 )
 
-from core.access import CONFIRM_WORD
+from core.access import CONFIRM_WORD, requests_enabled
 from .. import callback_datas as calls
 
 
@@ -43,6 +43,13 @@ def access_denied_text(user_id: int, requested: bool):
     )
 
 
+def access_closed_text(user_id: int):
+    return (
+        "<b>🔒 Вам не разрешено пользоваться этим ботом</b>"
+        f"\n\n<b>🆔 Ваш ID:</b> <code>{user_id}</code>"
+    )
+
+
 def access_request_text(user_id: int, username: str | None, name: str | None, placeholder: str = None):
     txt = (
         "<b>👤 Запрос доступа к боту</b>"
@@ -52,9 +59,18 @@ def access_request_text(user_id: int, username: str | None, name: str | None, pl
         "\n\n<blockquote><b>(?)</b> Этот человек сможет управлять ботом и вашим аккаунтом Playerok. "
         "Пускайте только тех, кого знаете.</blockquote>"
     )
+    if requests_enabled() and not placeholder: # подсказка только у запроса, который ждёт решения
+        txt += (
+            "\n\n🔕 Не хотите получать запросы от незнакомцев? Выключите их кнопкой ниже "
+            "или в меню: <b>🔑 Авторизации → 📨 Запросы доступа</b>"
+        )
     if placeholder:
         txt += f"\n\n{placeholder}"
     return txt
+
+
+def access_requests_off_text():
+    return "🔕 Запросы выключены — незнакомцам бот теперь отвечает отказом. Включить снова: <b>🔑 Авторизации → 📨 Запросы доступа</b>"
 
 
 def access_request_kb(user_id: int):
@@ -62,6 +78,8 @@ def access_request_kb(user_id: int):
         InlineKeyboardButton(text="✅ Пустить", callback_data=calls.AccessRequest(id=user_id, do="allow").pack()),
         InlineKeyboardButton(text="❌ Отклонить", callback_data=calls.AccessRequest(id=user_id, do="deny").pack())
     ]]
+    if requests_enabled():
+        rows.append([InlineKeyboardButton(text="🔕 Выключить запросы", callback_data=calls.AccessRequest(id=user_id, do="off").pack())])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

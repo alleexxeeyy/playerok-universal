@@ -9,13 +9,14 @@ from core.modules import (
     set_module_disabled
 )
 from settings import Settings as sett
+from core.storage import StorageWriteError
 
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states as states
 from ..helpful import throw_float_message, notify
 from utils import piece_delivery_conflicts, piece_conflict_text
-from .pagination import callback_blacklist_pagination
+from .pagination import callback_blacklist_pagination, callback_signed_users_pagination
 from ..callback_handlers.page import (
     callback_message_page,
     callback_module_page,
@@ -359,6 +360,21 @@ async def callback_switch_updates_auto_update(callback: CallbackQuery, state: FS
 
     return await callback_menu_navigation(
         callback, calls.MenuNavigation(to="updates"), state
+    )
+
+
+@router.callback_query(F.data.in_({"enable_access_requests", "disable_access_requests"}))
+async def callback_switch_access_requests(callback: CallbackQuery, state: FSMContext):
+    from core import access
+
+    await state.set_state(None)
+    try:
+        access.set_requests_enabled(callback.data == "enable_access_requests")
+    except StorageWriteError:
+        return await notify(callback, "❌ Не удалось сохранить настройку — файл конфига недоступен для записи", alert=True)
+    last_page = (await state.get_data()).get("last_page", 0)
+    return await callback_signed_users_pagination(
+        callback, calls.SignedUsersPagination(page=last_page), state
     )
 
 

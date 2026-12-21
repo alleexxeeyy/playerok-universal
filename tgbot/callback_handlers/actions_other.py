@@ -171,6 +171,22 @@ async def callback_access_request(callback: CallbackQuery, callback_data: calls.
             callback=callback
         )
 
+    if callback_data.do == "off": # именно выключить, а не переключить: старая кнопка из другого запроса не включит обратно
+        try:
+            access.set_requests_enabled(False)
+        except StorageWriteError:
+            return await notify(callback, "❌ Не удалось сохранить настройку — файл конфига недоступен для записи", alert=True)
+        return await throw_float_message(
+            state=state,
+            message=callback.message,
+            text=templ.access_request_text(user_id, username, name, templ.access_requests_off_text()),
+            reply_markup=templ.access_request_kb(user_id),
+            callback=callback
+        )
+
+    if callback_data.do != "allow":
+        return await answer_callback(callback.bot, callback)
+
     if access.is_signed(user_id):
         return await throw_float_message(
             state=state,

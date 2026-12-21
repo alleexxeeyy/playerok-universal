@@ -115,7 +115,7 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
             "export_main_config", "export_all_configs", "export_full_configs", "make_config_backup",
             "send_config_file", "import_config_keep_secrets", "import_config_take_secrets", "import_config_cancel",
             "send_module_file", "module_check_restart", "reload_module", "switch_module_enabled",
-            "add_signed_user_id", "pick_signed_user",
+            "add_signed_user_id", "pick_signed_user", "enable_access_requests", "disable_access_requests",
             "restart_bot", "install_update", "switch_updates_auto_update", "switch_updates_notify"
         }
         prefixes = tuple(f"{cls.__prefix__}:" for cls in (
@@ -441,6 +441,15 @@ def is_legacy_password_login() -> bool:
     # бот настроили паролем на старой версии, но в ТГ так никто и не вошёл — пароль срабатывает один раз как ключ владельца
     config = sett.get("config")
     return not config["telegram"]["bot"]["signed_users"] and bool(config["telegram"]["bot"]["password"])
+
+
+def requests_enabled() -> bool:
+    return bool(sett.get("config")["telegram"]["bot"].get("access_requests", True))
+
+
+def set_requests_enabled(enabled: bool):
+    with sett.edit("config") as config:
+        config["telegram"]["bot"]["access_requests"] = bool(enabled)
 
 
 def _get_requests() -> dict:

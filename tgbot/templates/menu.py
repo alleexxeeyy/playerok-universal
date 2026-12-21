@@ -28,7 +28,7 @@ def collapsed_sections(chat_id) -> set[str]:
 
 
 def _section_row(name: str, title: str, collapsed: set[str]):
-    arrow = "▲" if name in collapsed else "▼"
+    arrow = "▼" if name in collapsed else "▲"
     return [InlineKeyboardButton(
         text=f"{arrow}  {title}  {arrow}",
         callback_data=calls.MenuSection(name=name).pack(),

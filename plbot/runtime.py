@@ -248,11 +248,13 @@ class PlayerokRuntime:
     async def _heartbeat(self):
         while True:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
+            since = self.legacy_busy_since
+            busy = time.monotonic() - since if since else 0
+            if busy > LEGACY_TIMEOUT:
+                logger.warning(f"{Fore.LIGHTYELLOW_EX}Хендлеры Playerok заняты одним событием уже {busy:.0f} сек.")
             try:
                 source = getattr(self.dispatcher, "_source", None)
                 queue = source._queue.qsize() if source is not None else None
-                since = self.legacy_busy_since
-                busy = time.monotonic() - since if since else 0
                 last = f"{time.time() - self.last_event_at:.0f} сек. назад" if self.last_event_at else "ещё не было"
                 # только в latest.log: в консоли не нужен, а по нему разбираем «не пришла сделка»
                 logger.debug(
@@ -260,8 +262,6 @@ class PlayerokRuntime:
                     f"хендлеры 1.x заняты {busy:.0f} сек., пауз по 429 от старого API {gate.pauses_count()}, "
                     f"запросов сейчас {gate.get_request_gate().active}"
                 )
-                if busy > LEGACY_TIMEOUT:
-                    logger.warning(f"{Fore.LIGHTYELLOW_EX}Хендлеры Playerok заняты одним событием уже {busy:.0f} сек.")
             except Exception:
                 logger.debug(f"Ошибка пульса Playerok: {traceback.format_exc()}")
 

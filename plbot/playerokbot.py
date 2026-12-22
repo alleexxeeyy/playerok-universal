@@ -111,6 +111,14 @@ SENT_LOOKBACK = 300 # с запасом на часы ПК, которые ра�
 ENGINE_WAIT = 90 # столько sync_client ждёт запуска движка 2.0
 
 
+def _in_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
 def _maybe_delivered(e: Exception) -> bool:
     if isinstance(e, RequestPlayerokError): # Playerok ответил ошибкой — сообщение не создано
         return False
@@ -190,7 +198,7 @@ class PlayerokBot:
 
         :rtype: `playerokapi.ThreadsafeClient` or `None`
         """
-        if self.client is None:
+        if self.client is None and not _in_event_loop():
             # циклы плагинов стартуют раньше движка — пусть подождут его, а не примут запуск за отказ
             self.engine_ready.wait(ENGINE_WAIT)
         if self.client is None or self.runtime is None:
@@ -1866,14 +1874,17 @@ class PlayerokBot:
             await asyncio.to_thread(self.fulfillment.start)
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Не удалось подготовить проверку сделок плагинов: {Fore.WHITE}{e}")
-        if not await self._start_v2_engine():
-            async def listener_loop():
-                listener = EventListener(self.account)
-                for event in listener.listen():
-                    await call_playerok_event(event.type, [self, event], skip_modules=self.is_blacklisted_event(event))
+        PlayerokBot.engine_ready.clear()
+        try:
+            if not await self._start_v2_engine():
+                async def listener_loop():
+                    listener = EventListener(self.account)
+                    for event in listener.listen():
+                        await call_playerok_event(event.type, [self, event], skip_modules=self.is_blacklisted_event(event))
 
-            run_async_in_thread(listener_loop)
-        PlayerokBot.engine_ready.set()
+                run_async_in_thread(listener_loop)
+        finally:
+            PlayerokBot.engine_ready.set()
         await call_bot_event("ON_PLAYEROK_BOT_INIT", [self])
 
     async def _start_v2_engine(self) -> bool:

@@ -363,7 +363,10 @@ class Fulfillment:
         if name_of(deal.direction) != "OUT" or not deal.user or deal.user.id == seller:
             return False
         if name_of(deal.status) in CLOSED:
-            if row and row.get("state") in ("waiting", "approved") and name_of(deal.status) != "ROLLED_BACK":
+            missed = row and row.get("state") in ("waiting", "approved")
+            if row and row.get("state") == "lookup" and name_of(deal.status) != "ROLLED_BACK":
+                missed = any(select(await asyncio.to_thread(self.item, deal)))
+            if missed and name_of(deal.status) != "ROLLED_BACK":
                 # плагин сделку так и не взял, а её уже закрыли (например, автоподтверждение) — товар мог не уйти
                 await self.warn(seller, deal.id, "Сделку закрыли до того, как плагин выдал товар", row.get("item") or "")
                 return

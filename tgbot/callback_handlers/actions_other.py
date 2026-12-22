@@ -824,6 +824,22 @@ async def callback_clean_tg_proxy(callback: CallbackQuery, state: FSMContext):
     )
 
 
+@router.callback_query(F.data == "clean_tg_custom_api_url")
+async def callback_clean_tg_custom_api_url(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(None)
+
+    with sett.edit("config") as config:
+        config["telegram"]["api"]["custom_api_url"] = ""
+
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.conn_float_text("✅ <b>Кастомный URL Telegram API</b> убран" + templ.RESTART_NOTE),
+        reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="conn").pack()),
+        callback=callback
+    )
+
+
 @router.callback_query(F.data == "clean_notifications_chat_id")
 async def callback_clean_notifications_chat_id(callback: CallbackQuery, state: FSMContext):
     await state.set_state(None)

@@ -106,8 +106,8 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
             calls.MenuNavigation(to=to).pack() for to in ("auth", "conn", "withdrawal", "logs", "configs", "updates")
         } | {
             "enter_cookies", "enter_user_agent", "session_cookies", "session_cookies_cancel",
-            "enter_pl_proxy", "enter_tg_proxy", "enter_requests_timeout",
-            "clean_pl_proxy", "clean_tg_proxy",
+            "enter_pl_proxy", "enter_tg_proxy", "enter_tg_custom_api_url", "enter_requests_timeout",
+            "clean_pl_proxy", "clean_tg_proxy", "clean_tg_custom_api_url",
             "confirm_withdrawal", "request_withdrawal", "switch_auto_withdrawal_enabled",
             "enter_auto_withdrawal_interval", "enter_usdt_address",
             "enter_notifications_chat_id", "clean_notifications_chat_id",
@@ -134,6 +134,7 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
             states.SettingsStates.waiting_for_cookies, states.SettingsStates.waiting_for_session_cookies,
             states.SettingsStates.waiting_for_user_agent, states.SettingsStates.waiting_for_requests_timeout,
             states.SettingsStates.waiting_for_pl_proxy, states.SettingsStates.waiting_for_tg_proxy,
+            states.SettingsStates.waiting_for_tg_custom_api_url,
             states.SettingsStates.waiting_for_auto_withdrawal_interval,
             states.SettingsStates.waiting_for_sbp_bank_phone_number, states.SettingsStates.waiting_for_usdt_address,
             states.SettingsStates.waiting_for_notifications_chat_id,

@@ -11,21 +11,29 @@ from core.proxy import requests_proxies
 logger = getLogger("universal.notify")
 
 TOKEN_RE = re.compile(r"/bot[^/\s]+/")
-API_URL = "https://api.telegram.org"
 
 # подключение к Telegram, выбранное при запуске — может отличаться от конфига, если прокси отвалился
 _connection: dict | None = None
 
 
-def set_connection(proxy: str):
+def set_connection(proxy: str, custom_api_url: str):
     global _connection
-    _connection = {"proxy": proxy or ""}
+    _connection = {"proxy": proxy or "", "custom_api_url": custom_api_url or ""}
 
 
 def get_connection() -> dict:
     if _connection is not None:
         return _connection
-    return {"proxy": sett.get("config")["telegram"]["api"]["proxy"]}
+    api = sett.get("config")["telegram"]["api"]
+    return {"proxy": api["proxy"], "custom_api_url": api["custom_api_url"]}
+
+
+def api_base(custom_api_url: str) -> str:
+    if not custom_api_url:
+        return "https://api.telegram.org"
+    if not custom_api_url.startswith(("http://", "https://")):
+        custom_api_url = "https://" + custom_api_url
+    return custom_api_url.rstrip("/")
 
 
 def proxies(proxy: str) -> dict | None:
@@ -48,7 +56,7 @@ def call(method: str, data: dict = None, files: dict = None, timeout: tuple = (5
 
         conn = get_connection()
         resp = requests.post(
-            f"{API_URL}/bot{token}/{method}",
+            f"{api_base(conn['custom_api_url'])}/bot{token}/{method}",
             data={k: v for k, v in (data or {}).items() if v is not None},
             files=files,
             proxies=proxies(conn["proxy"]),

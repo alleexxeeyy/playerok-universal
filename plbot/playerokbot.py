@@ -108,6 +108,7 @@ CHAT_CACHE_TTL = 300
 CHAT_CACHE_LIMIT = 500
 RESTORE_SKIP_TTL = 6 * 3600 # товар, который восстановить нельзя, перепроверяем не чаще — или сразу при смене настроек
 SENT_LOOKBACK = 300 # с запасом на часы ПК, которые расходятся с часами Playerok
+ENGINE_WAIT = 90 # столько sync_client ждёт запуска движка 2.0
 
 
 def _maybe_delivered(e: Exception) -> bool:
@@ -134,6 +135,8 @@ class PlayerokBot:
     """ Асинхронный клиент PlayerokAPI 2.0 (`playerokapi.Client`). \n\n_Есть при движке v2, когда бот запущен_ """
     runtime = None
     """ Движок событий 2.0 (`plbot.runtime.PlayerokRuntime`) или `None`, если работает старый листенер. """
+    engine_ready = Event()
+    """ Выставляется, когда понятно, на каком движке работает бот: 2.0 запустился или ушли на старый листенер. """
 
     # для старых плагинов: копии файлов бота, сам бот читает настройки через sett.get / data.get
     config = StoredAttr()
@@ -187,6 +190,9 @@ class PlayerokBot:
 
         :rtype: `playerokapi.ThreadsafeClient` or `None`
         """
+        if self.client is None:
+            # циклы плагинов стартуют раньше движка — пусть подождут его, а не примут запуск за отказ
+            self.engine_ready.wait(ENGINE_WAIT)
         if self.client is None or self.runtime is None:
             return None
         from playerokapi import ThreadsafeClient
@@ -303,7 +309,8 @@ class PlayerokBot:
 
 
     def send_message(self, chat_id: str, text: str | None = None, images: list[str | bytes] = [],
-                     mark_chat_as_read: bool = None, exclude_watermark: bool = False, max_attempts: int = 3) -> ChatMessage | None:
+                     mark_chat_as_read: bool = None, exclude_watermark: bool = False, max_attempts: int = 3,
+                     sensitive: bool = False) -> ChatMessage | None:
         """
         Кастомный метод отправки сообщения в чат Playerok.
         Пытается отправить за N попыток, если не удалось - выдаёт ошибку в консоль.
@@ -349,6 +356,9 @@ class PlayerokBot:
                     self._remember_sent(chat_id, sent)
                     return sent
         
+        if sensitive:
+            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при отправке сообщения в чат {chat_id}: {Fore.WHITE}{err if isinstance(err, str) else err.__class__.__name__}") # текст не пишем — в нём данные покупателя
+            return
         msg = ""
         if text: 
             msg += text.replace('\n', ' ').strip()
@@ -397,9 +407,7 @@ class PlayerokBot:
         if not any((text, images)):
             return None
         if self.client is None:
-            if sensitive:
-                return None
-            return await asyncio.to_thread(self.send_message, chat_id, text, images or [], mark_chat_as_read, exclude_watermark)
+            return await asyncio.to_thread(self.send_message, chat_id, text, images or [], mark_chat_as_read, exclude_watermark, sensitive=sensitive)
 
         config = sett.get("config")["playerok"]
         watermark = config["watermark"]
@@ -1865,6 +1873,7 @@ class PlayerokBot:
                     await call_playerok_event(event.type, [self, event], skip_modules=self.is_blacklisted_event(event))
 
             run_async_in_thread(listener_loop)
+        PlayerokBot.engine_ready.set()
         await call_bot_event("ON_PLAYEROK_BOT_INIT", [self])
 
     async def _start_v2_engine(self) -> bool:

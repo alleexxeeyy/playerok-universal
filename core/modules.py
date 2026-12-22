@@ -340,6 +340,14 @@ def _routers_container(module: Module):
     return module.playerok_container
 
 
+def _on_legacy_api(module: Module) -> bool:
+    # сделки ядро раздаёт через NEW_DEAL — плагин с matches_item / observer уже написан под ядро 2.0
+    if not module.playerok_event_handlers or module.playerok_routers:
+        return False
+    handlers = [handler for group in module.playerok_event_handlers.values() for handler in group]
+    return not any(getattr(handler, "matches_item", None) or getattr(handler, "observer", False) for handler in handlers)
+
+
 def _legacy_api_notice(names: list[str]) -> str:
     when = f"после {LEGACY_API_DEADLINE.strftime('%d.%m.%Y')}" if LEGACY_API_DEADLINE else "в одной из следующих версий бота"
     return (
@@ -384,7 +392,7 @@ def load_modules() -> list[Module]:
             if os.path.isfile(requirements):
                 install_requirements(requirements)
             module = _import_module_object(stem)
-            if module.playerok_event_handlers and LEGACY_API_DEADLINE and date.today() > LEGACY_API_DEADLINE:
+            if LEGACY_API_DEADLINE and date.today() > LEGACY_API_DEADLINE and _on_legacy_api(module):
                 text = (
                     f"Плагин {module.meta.name} написан под старый API Playerok (1.x), а с "
                     f"{LEGACY_API_DEADLINE.strftime('%d.%m.%Y')} такие плагины не загружаются. Попросите разработчика обновить его."
@@ -402,7 +410,7 @@ def load_modules() -> list[Module]:
             )
             bootreport.add_error(stem, "load", trace)
 
-    legacy = [module.meta.name for module in modules if module.playerok_event_handlers]
+    legacy = [module.meta.name for module in modules if _on_legacy_api(module)]
     if legacy:
         notice = _legacy_api_notice(legacy)
         logger.warning(f"{Fore.LIGHTYELLOW_EX}{notice}")

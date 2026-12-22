@@ -15,6 +15,7 @@
   - **[Windows](#-windows)**
   - **[macOS](#-macos)**
   - **[Linux](#%EF%B8%8F-linux-ubuntu)**
+  - **[🌐 Cloudflare Workers](#-блокировка-telegram-используйте-cloudflare-workers)**
 - **[Для разработчиков](#-для-разработчиков)**
 - **[Ссылки](#-полезные-ссылки)**
 
@@ -100,6 +101,55 @@ bash <(curl -s https://raw.githubusercontent.com/alleexxeeyy/playerok-universal/
 | `pluniversal update`  | **🔵 Обновление бота**              | 
 | `pluniversal enable`  | **☑️ Включить авто-запуск бота**  |
 | `pluniversal disable` | **❌ Выключить авто-запуск бота** |
+
+## 🌐 Блокировка Telegram? Используйте Cloudflare Workers
+
+Если Telegram заблокирован в вашем регионе (например, сервер в России), бот не сможет подключиться к `api.telegram.org`. Основной вариант — прокси для Telegram. Если прокси нет, можно бесплатно поднять свой прокси-воркер на Cloudflare.
+
+### 🚀 Быстрый старт
+
+1. Зайдите в [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create application** → **Create Worker**
+2. Назовите воркер, например `tg-proxy`
+3. **Полностью удалите** шаблонный код из редактора и вставьте этот:
+
+```js
+export default {
+  async fetch(request, env) {
+    const notFound = () => new Response("Not found", { status: 404 });
+    if (!env.SECRET) return notFound();
+
+    const url = new URL(request.url);
+    const prefix = `/${env.SECRET}`;
+    if (!url.pathname.startsWith(prefix + "/")) return notFound();
+
+    // пропускаем только запросы к Telegram Bot API
+    const path = url.pathname.slice(prefix.length);
+    if (!/^\/(file\/)?bot[0-9]+:[A-Za-z0-9_-]+\//.test(path)) return notFound();
+
+    const headers = new Headers(request.headers);
+    for (const name of ["host", "cf-connecting-ip", "cf-ipcountry", "cf-ray", "cf-visitor", "x-forwarded-proto", "x-real-ip"]) {
+      headers.delete(name);
+    }
+
+    return fetch(`https://api.telegram.org${path}${url.search}`, {
+      method: request.method,
+      headers,
+      body: request.body,
+    });
+  },
+};
+```
+
+4. В настройках воркера откройте **Settings** → **Variables and Secrets** и добавьте секрет с именем `SECRET` (длинная случайная строка из латинских букв и цифр)
+5. Нажмите **Deploy** ✅
+6. Ваш URL для бота — адрес воркера вместе с секретом: `https://tg-proxy.ваш-поддомен.workers.dev/ВАШ_СЕКРЕТ`
+
+> Через воркер проходит токен бота, поэтому используйте только свой воркер и никому не передавайте URL с секретом.
+
+### 🔧 Как использовать в боте
+
+- **Первый запуск.** Если бот не смог подключиться к Telegram, введите URL воркера прямо в консоли и нажмите **Enter**. На сервере: `pluniversal setup`.
+- **Бот уже работает.** «🛜 Соединение» → «🔗 Кастомный URL Telegram API», затем перезагрузите бота.
 
 ## 📚 Для разработчиков
 

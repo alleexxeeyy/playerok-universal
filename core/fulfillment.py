@@ -6,6 +6,7 @@ from logging import getLogger
 from threading import Lock
 
 from playerokapi.enums import EventTypes, ItemDealDirections, ItemDealStatuses
+from playerokapi.exceptions import RequestPlayerokError
 from playerokapi.listener.events import NewDealEvent
 from settings import Settings as sett
 from utils import item_matches_binding
@@ -137,7 +138,13 @@ class Fulfillment:
     def item(self, deal):
         if not deal.item or not deal.item.id:
             raise ValueError("Нет товара сделки")
-        item = self.bot.account.get_item(deal.item.id)
+        try:
+            item = self.bot.account.get_item(deal.item.id)
+        except RequestPlayerokError as e:
+            if e.error_code != "NOT_FOUND":
+                raise
+            # при покупке Playerok копирует товар, и по id копия не открывается — берём её из самой сделки
+            item = self.load(deal.id).item
         if not item or item.id != deal.item.id or not item.name:
             raise ValueError("Не удалось загрузить товар сделки")
         return item

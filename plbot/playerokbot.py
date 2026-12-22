@@ -1715,18 +1715,30 @@ class PlayerokBot:
             return
         
         if sett.get("config")["playerok"]["auto_restore_items"]["sold"] and event.deal.item and event.deal.item.id:
-            self._after_sale.put(event.deal.item.id)
+            self._after_sale.put((event.deal.item.id, event.deal.item.slug))
 
     def _after_sale_worker(self):
         while True:
-            self._restore_after_sale(self._after_sale.get())
+            self._restore_after_sale(*self._after_sale.get())
 
-    def _restore_after_sale(self, item_id: str):
+    def _sold_item(self, item_id: str, slug: str | None):
+        try:
+            return self.account.get_item(item_id)
+        except RequestPlayerokError as e:
+            if not slug or e.error_code != "NOT_FOUND":
+                raise
+            # в сделке копия товара со своим id, само объявление находится по slug
+            return self.account.get_item(slug=slug)
+
+    def _restore_after_sale(self, item_id: str, slug: str | None = None):
         # товар ищем по id: по имени среди последних проданных путались одинаковые названия, а без приоритета не находилось ничего
         error = None
         for attempt in range(3):
             try:
-                item = self.account.get_item(item_id)
+                item = self._sold_item(item_id, slug)
+                if getattr(item, "keep_in_sale", None):
+                    logger.debug(f"Товар {item.id} остаётся в продаже по настройке Playerok — восстанавливать не нужно")
+                    return
                 if item.status == ItemStatuses.SOLD:
                     return self.restore_item(item)
                 error = None

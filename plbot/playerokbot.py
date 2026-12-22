@@ -1688,7 +1688,7 @@ class PlayerokBot:
                 f"{Fore.LIGHTYELLOW_EX}Сделка не подтверждена автоматически: авто-выдача не прошла "
                 f"{Fore.WHITE}(https://playerok.com/deal/{event.deal.id})"
             )
-        elif complete_config["enabled"]:
+        elif complete_config["enabled"] and not getattr(event, "_confirm_later", False):
             if not event.deal.item.name:
                 try: event.deal.item = self.account.get_item(event.deal.item.id)
                 except: return

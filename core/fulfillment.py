@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import time
 from colorama import Fore
 from html import escape
@@ -56,13 +57,38 @@ def has_piece(item):
                for d in sett.get("auto_deliveries") or [])
 
 
+def match_kind(fn, item):
+    # чем товар подошёл плагину: проверяем его же правилом, убирая из товара название, потом id и slug
+    bare = copy.copy(item)
+    bare.name = ""
+    if not fn.matches_item(bare):
+        return "по фразе в названии"
+    bare.id = bare.slug = ""
+    return "по категории" if fn.matches_item(bare) else "по ссылке"
+
+
+def matching(item):
+    return [name for name, fn in handlers()[0].items() if fn.matches_item(item)]
+
+
 def select(item):
     registered, _ = handlers()
-    names = [name for name, fn in registered.items() if fn.matches_item(item)]
+    names = matching(item)
+    notes = {}
+    if len(names) > 1:
+        notes = {name: match_kind(registered[name], item) for name in names}
+        states = {name: status(registered[name], "") for name in names}
+        active = [name for name in names if states[name] and states[name][1]]
+        linked = [name for name in names if notes[name] == "по ссылке"]
+        # товар привязали ссылкой к одному плагину, у остальных совпала старая фраза или вся категория
+        if len(linked) == 1 and (linked[0] in active or not active):
+            names = linked
+        notes = {name: note + ("" if name in active else ", не активен") for name, note in notes.items()}
     if names and has_piece(item):
         names.append("поштучная авто-выдача")
     if len(names) > 1:
-        return None, "Товар подходит сразу нескольким исполнителям: " + ", ".join(sorted(names))
+        return None, "Товар подходит сразу нескольким исполнителям: " + ", ".join(
+            name + (f" ({notes[name]})" if name in notes else "") for name in sorted(names))
     return ((names[0], registered[names[0]]) if names else None), None
 
 
@@ -162,19 +188,32 @@ class Fulfillment:
             return False
         return deals.claim(seller, deal.id, plugin)
 
-    async def warn(self, seller, deal_id, reason, item_id=""):
+    async def warn(self, seller, deal, reason, retry=True):
+        await self.stop(seller, deal.id, reason, item=deal.item.id if deal.item else "", retry=retry,
+                        title=getattr(deal.item, "name", None) or "", buyer=getattr(deal.user, "username", None) or "")
+
+    async def stop(self, seller, deal_id, reason, item="", **about):
+        from tgbot.callback_handlers.recovery import retry_keyboard
+
         logger.warning(f"{Fore.LIGHTYELLOW_EX}Выдача по сделке {deal_id} остановлена: {Fore.WHITE}{reason}")
-        row = await asyncio.to_thread(deals.add, seller, deal_id, item=item_id, state="conflict", reason=reason)
+        row = await asyncio.to_thread(deals.add, seller, deal_id, item=item, state="conflict", reason=reason, **about)
         if row["state"] in ("done", "skipped"):
             return
+        if row["state"] == "conflict" and not row.get("retry"):
+            about["retry"] = False
         if row["state"] != "conflict" or row.get("reason") != reason:
-            if not await asyncio.to_thread(deals.change, seller, deal_id, row["state"], "conflict", reason=reason):
+            if not await asyncio.to_thread(deals.change, seller, deal_id, row["state"], "conflict", reason=reason, **about):
                 return
-            row["notified"] = False
+            row.update(about, notified=False)
         if row["notified"]:
             return
-        text = f"⚠️ Выдача по {deal_link(deal_id)} остановлена\n\n{escape(reason)}. Проверьте заказ и выдайте товар вручную"
-        if await notify_owner(text):
+        about = [f"<b>{label}:</b> {escape(str(row[key]))}" for key, label in (("title", "📦 Товар"), ("buyer", "👤 Покупатель")) if row.get(key)]
+        if row.get("retry"):
+            advice, kb = "Исправьте причину и нажмите «Проверить снова» или выдайте товар вручную", retry_keyboard(row["token"])
+        else:
+            advice, kb = "Проверьте заказ: если товар не ушёл, выдайте его вручную", None
+        blocks = [f"⚠️ Выдача по {deal_link(deal_id)} остановлена", "\n".join(about), f"{escape(reason)}.", advice]
+        if await notify_owner("\n\n".join(filter(None, blocks)), kb):
             await asyncio.to_thread(deals.mark_notified, seller, deal_id)
 
     async def route(self, event):
@@ -197,8 +236,10 @@ class Fulfillment:
                 return
             if problem:
                 event._delivery_reserved = True
-                await self.warn(seller, deal.id, problem, deal.item.id)
+                await self.warn(seller, deal, problem)
                 return
+            if selected and len(matching(deal.item)) > 1 and not (status(selected[1], "") or (False, False))[1]:
+                event._confirm_later = True # плагин ещё не готов: автоподтверждение закрыло бы сделку без товара
             event._fulfillment = selected
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при проверке выдачи по сделке {event.deal.id}: {Fore.WHITE}{e}")
@@ -212,7 +253,11 @@ class Fulfillment:
         if hasattr(fn, "recovery"):
             await self.deliver(self.seller(), name, fn, event.deal, event.chat, live=True)
         else:
-            await fn(self.bot, event) # плагин без своей истории получает сделку как в 1.x
+            try:
+                await fn(self.bot, event) # плагин без своей истории получает сделку как в 1.x
+            finally:
+                # если его выключат, сделку не должен взять другой плагин
+                await asyncio.to_thread(deals.add, self.seller(), event.deal.id, plugin=name, item=event.deal.item.id, state="done")
 
     async def deliver(self, seller, name, fn, deal, chat, new=False, live=False):
         key = seller, deal.id
@@ -243,8 +288,11 @@ class Fulfillment:
             return
         if live and row.get("tries") and self.later.get(deal.id, 0) > time.monotonic():
             return # плагин уже отказался — повтор события не торопит следующую попытку
-        if row.get("plugin") != name or row.get("item") not in ("", deal.item.id):
-            await self.warn(seller, deal.id, "Изменился товар или плагин выдачи", deal.item.id)
+        if row.get("plugin") != name:
+            await self.warn(seller, deal, f"После оплаты товар перешёл от плагина {row.get('plugin')} к плагину {name}")
+            return
+        if row.get("item") not in ("", deal.item.id):
+            await self.warn(seller, deal, "В сделке сменился товар")
             return
         result = await asyncio.to_thread(status, fn, deal.id)
         if result is None:
@@ -254,8 +302,9 @@ class Fulfillment:
             await asyncio.to_thread(deals.change, seller, deal.id, state, "done")
             return
         for other, handler in handlers()[0].items():
-            if other != name and hasattr(handler, "known_order") and await asyncio.to_thread(handler.known_order, deal.id):
-                await self.warn(seller, deal.id, f"Заказ уже есть в истории {other}", deal.item.id)
+            result = other != name and await asyncio.to_thread(status, handler, deal.id)
+            if result and result[0]:
+                await self.warn(seller, deal, f"Заказ уже есть в истории плагина {other}", retry=False)
                 return
         if state == "review":
             if not row.get("notified"):
@@ -267,19 +316,23 @@ class Fulfillment:
         if self.bot.is_blacklisted_event(event):
             await asyncio.to_thread(deals.change, seller, deal.id, state, "skipped")
             return
+        failed = False
         try:
             await fn(self.bot, event)
         except Exception as e:
+            failed = True
             logger.error(f"{Fore.LIGHTRED_EX}Плагин {name} не принял сделку {deal.id}: {Fore.WHITE}{e}")
             logger.debug("Ошибка плагина при выдаче", exc_info=True)
         # плагин мог упасть уже после того, как записал заказ, или отказаться без ошибки — смотрим, знает ли он сделку
         result = await asyncio.to_thread(status, fn, deal.id)
-        if result and result[0]:
+        blind = not hasattr(fn, "recovery") and not hasattr(fn, "known_order")
+        if result and result[0] or blind and not failed:
             await asyncio.to_thread(deals.change, seller, deal.id, state, "done")
             return
-        tries = int(row.get("tries") or 0) + 1
+        # плагин без истории не скажет, выдал ли он товар, — второй раз сделку ему не отдаём
+        tries = TRIES if blind else int(row.get("tries") or 0) + 1
         if tries >= TRIES:
-            await self.warn(seller, deal.id, f"Плагин {name} не взял заказ", deal.item.id)
+            await self.warn(seller, deal, f"Плагин {name} не взял заказ, причина — в консоли бота")
             return
         await asyncio.to_thread(deals.change, seller, deal.id, state, state, tries=tries)
         self.later[deal.id] = time.monotonic() + RETRY_INTERVAL
@@ -297,22 +350,33 @@ class Fulfillment:
     async def decide(self, token, approve):
         seller = self.seller()
         deal_id, row = await asyncio.to_thread(deals.find, seller, token)
-        if not row or row.get("state") != "review":
+        state = row.get("state") if row else None
+        if state != "review" and not (approve and state == "conflict" and row.get("retry")):
             return False, "Заявка уже обработана или сменился аккаунт"
+        fields = {}
         if approve:
             deal = await asyncio.to_thread(self.load, deal_id)
             if name_of(deal.status) != "PAID" or deal.has_problem or name_of(deal.direction) != "OUT":
                 return False, "Сделка закрыта или по ней открыта жалоба"
             if row.get("chat") and (not deal.chat or str(deal.chat.id) != row["chat"]):
                 return False, "Изменился чат сделки"
-            if not deal.item or deal.item.id != row.get("item"):
+            if not deal.item or state == "review" and deal.item.id != row.get("item"):
                 return False, "Изменился товар сделки"
             selected, problem = select(await asyncio.to_thread(self.item, deal))
-            if problem or not selected or selected[0] != row.get("plugin"):
+            if state == "conflict":
+                if problem:
+                    return False, problem
+                if not selected:
+                    return False, "Товар не выдаёт ни один плагин. Проверьте привязки и включённые плагины"
+                result = await asyncio.to_thread(status, selected[1], deal_id)
+                if not result or not result[1]:
+                    return False, f"Плагин {selected[0]} не активен. Проверьте его лицензию"
+                fields = {"plugin": selected[0], "item": deal.item.id, "reason": "", "tries": 0}
+            elif problem or not selected or selected[0] != row.get("plugin"):
                 return False, "Товар больше не выдаёт этот плагин. Проверьте привязки и включённые плагины"
             if self.bot.is_blacklisted_event(NewDealEvent(deal, deal.chat)):
                 return False, "Покупатель в чёрном списке"
-        if seller != self.seller() or not await asyncio.to_thread(deals.change, seller, deal_id, "review", "approved" if approve else "skipped"):
+        if seller != self.seller() or not await asyncio.to_thread(deals.change, seller, deal_id, state, "approved" if approve else "skipped", **fields):
             return False, "Заявка уже обработана или сменился аккаунт"
         self.later.pop(deal_id, None)
         return True, "Плагин выдаст товар в течение минуты" if approve else "Сделка пропущена"
@@ -335,7 +399,7 @@ class Fulfillment:
                 return
             if state == "conflict":
                 self.later[deal_id] = time.monotonic() + RETRY_INTERVAL
-                await self.warn(seller, deal_id, row.get("reason") or "Проверьте заказ вручную", row.get("item") or "")
+                await self.stop(seller, deal_id, row.get("reason") or "Причина не записана", row.get("item") or "")
                 return
             if state in ("waiting", "approved"):
                 # без запросов к Playerok, пока плагин выключен, не готов или без лицензии
@@ -368,7 +432,7 @@ class Fulfillment:
                 missed = any(select(await asyncio.to_thread(self.item, deal)))
             if missed and name_of(deal.status) != "ROLLED_BACK":
                 # плагин сделку так и не взял, а её уже закрыли (например, автоподтверждение) — товар мог не уйти
-                await self.warn(seller, deal.id, "Сделку закрыли до того, как плагин выдал товар", row.get("item") or "")
+                await self.warn(seller, deal, "Сделку закрыли до того, как плагин выдал товар", retry=False)
                 return
             if row:
                 await asyncio.to_thread(deals.change, seller, deal.id, row.get("state"), "skipped")
@@ -376,16 +440,17 @@ class Fulfillment:
         if name_of(deal.status) != "PAID" or deal.has_problem or not deal.user.username:
             return
         if row and row.get("chat") and deal.chat and row["chat"] != str(deal.chat.id):
-            await self.warn(seller, deal.id, "Изменился чат сделки", row.get("item") or "")
+            await self.warn(seller, deal, "Изменился чат сделки", retry=False)
             return
         deal.item = await asyncio.to_thread(self.item, deal)
         selected, problem = select(deal.item)
         if problem:
-            await self.warn(seller, deal.id, problem, deal.item.id)
+            # сделку из lookup бот уже обработал сам: поштучный товар мог уйти покупателю
+            await self.warn(seller, deal, problem, retry=not (row and row.get("state") == "lookup" and has_piece(deal.item)))
             return
         if not selected:
             if row and row.get("state") in ("waiting", "approved"):
-                await self.warn(seller, deal.id, f"Товар больше не выдаёт плагин {row.get('plugin')}", deal.item.id)
+                await self.warn(seller, deal, f"Товар больше не выдаёт плагин {row.get('plugin')}")
                 return
             if row:
                 await asyncio.to_thread(deals.change, seller, deal.id, row.get("state"), "skipped")

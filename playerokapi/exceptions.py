@@ -12,7 +12,7 @@ class BotCheckDetectedException(Exception):
     def __str__(self):
         msg = (
             "Бот-проверка заметила подозрительную активность при отправке запроса на сайт Playerok. "
-            "Чтобы продолжить работу, вам нужно поменять параметр ddg5 на актуальный, или поменять cookies на актуальные."
+            "Чтобы продолжить работу, войдите по API-ключу или поменяйте cookies на актуальные."
         )
         return msg
 
@@ -94,7 +94,7 @@ class UnauthorizedError(Exception):
     """Исключение, которое возбуждается, если не удалось авторизоваться в аккаунте Playerok."""
 
     def __str__(self):
-        return "Не удалось подключиться к аккаунту Playerok. Может вы указали неверный token?"
+        return "Не удалось подключиться к аккаунту Playerok. Проверьте API-ключ: он мог истечь, или его отозвали (при входе по кукам — token или cookies)."
 
 
 class NotInitiatedError(Exception):

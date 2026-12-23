@@ -28,6 +28,7 @@ EXPORT_FULL_NAME = "Конфиг и данные Playerok Universal.zip"
 SUPPORTED_EXTENSIONS = (".json", ".zip", ".rar")
 
 SECRET_PATHS = [
+    ("playerok", "api", "api_key"),
     ("playerok", "api", "cookies"),
     ("playerok", "api", "user_agent"),
     ("playerok", "api", "proxy"),

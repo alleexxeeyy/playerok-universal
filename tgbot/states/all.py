@@ -13,6 +13,7 @@ class SystemStates(StatesGroup):
 
 
 class SetupStates(StatesGroup):
+    waiting_for_api_key = State()
     waiting_for_cookies = State()
     waiting_for_user_agent = State()
     waiting_for_proxy = State()
@@ -38,6 +39,8 @@ class ActionsStates(StatesGroup):
 
 
 class SettingsStates(StatesGroup):
+    waiting_for_api_key = State()
+    waiting_for_session_api_key = State()
     waiting_for_cookies = State()
     waiting_for_session_cookies = State()
     waiting_for_user_agent = State()

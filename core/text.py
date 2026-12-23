@@ -10,6 +10,7 @@ _PROXY_URL_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,15}://)[^\s/@:]{1,64}:[^\
 _PROXY_BARE_RE = re.compile(r"(?<![\w/:@.-])[^\s/@:]{1,64}:[^\s@:]{1,128}@(?=[\w.-]{1,253}:\d{2,5}\b)")
 _BOT_TOKEN_RE = re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+_API_KEY_RE = re.compile(r"\bplk_[A-Za-z0-9_-]{8,}")
 _COOKIE_RE = re.compile(r"(?i)\b(token|refresh|access|refresh_token|access_token|__ddg[0-9a-z_]{0,16}|cf_clearance)=([^;\s\"',&<>]{6,})")
 
 _FIELD_RE = re.compile(r"\{\{|\}\}|\{([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*)\}")
@@ -23,7 +24,7 @@ def esc(value) -> str:
 
 
 def mask_secrets(text: str) -> str:
-    # прокси с логином, токен бота, access/refresh Playerok — в логах и в Telegram не показываем
+    # прокси с логином, токен бота, ключ и access/refresh Playerok — в логах и в Telegram не показываем
     if not text:
         return text
     if "@" in text:
@@ -33,6 +34,8 @@ def mask_secrets(text: str) -> str:
         text = _BOT_TOKEN_RE.sub("***", text)
     if "eyJ" in text:
         text = _JWT_RE.sub("***", text)
+    if "plk_" in text:
+        text = _API_KEY_RE.sub("plk_***", text)
     if "=" in text:
         text = _COOKIE_RE.sub(r"\1=***", text)
     return text

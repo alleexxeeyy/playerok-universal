@@ -11,6 +11,7 @@ from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states as states
 from ..helpful import throw_float_message, answer_callback
+from utils import cookies_closed, works_by_api_key
 from .navigation import *
 from .pagination import *
 
@@ -82,6 +83,34 @@ async def callback_enter_chat_answer_message(callback: CallbackQuery, state: FSM
     )
 
 
+@router.callback_query(F.data.in_({"enter_api_key", "remind_api_key"}))
+async def callback_enter_api_key(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(states.SettingsStates.waiting_for_api_key)
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.auth_float_text(f"🔑 Отправьте <b>API-ключ</b> Playerok\n{templ.api_key_guide()}"),
+        reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack()),
+        callback=callback
+    )
+
+
+@router.callback_query(F.data == "session_api_key")
+async def callback_session_api_key(callback: CallbackQuery, state: FSMContext):
+    from core.access import is_signed
+    if not is_signed(callback.from_user.id):
+        return await answer_callback(callback.bot, callback)
+
+    await state.set_state(states.SettingsStates.waiting_for_session_api_key)
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.setup_api_key_text(),
+        reply_markup=templ.session_cookies_kb(),
+        callback=callback
+    )
+
+
 @router.callback_query(F.data == "enter_cookies")
 async def callback_enter_cookies(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.SettingsStates.waiting_for_cookies)
@@ -104,6 +133,9 @@ async def callback_enter_cookies(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "session_cookies")
 async def callback_session_cookies(callback: CallbackQuery, state: FSMContext):
+    if cookies_closed(): # кнопка из старого уведомления
+        return await callback_session_api_key(callback, state)
+
     from core.access import is_signed
     if not is_signed(callback.from_user.id):
         return await answer_callback(callback.bot, callback)
@@ -124,7 +156,7 @@ async def callback_session_cookies_cancel(callback: CallbackQuery, state: FSMCon
     await throw_float_message(
         state=state,
         message=callback.message,
-        text=templ.session_ended_text(),
+        text=templ.session_ended_text(works_by_api_key()),
         reply_markup=templ.session_ended_kb(),
         callback=callback
     )

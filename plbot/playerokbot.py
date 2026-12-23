@@ -81,6 +81,7 @@ from utils import (
     binding_key,
     rebind_item,
     notify_pl_session_ended,
+    remind_api_key,
     get_event_next_time
 )
 from tgbot.telegrambot import (
@@ -271,7 +272,7 @@ class PlayerokBot(LegacyApi):
             with _profile_lock:
                 self._sync().refresh()
         except UnauthorizedError:
-            # Playerok не принял куки и продлить сессию не вышло — без новых кук бот работать не сможет
+            # Playerok не принял ключ или куки (и продлить сессию не вышло) — без новых бот работать не сможет
             notify_pl_session_ended()
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обновлении аккаунта: {Fore.WHITE}{e}")
@@ -1322,6 +1323,7 @@ class PlayerokBot(LegacyApi):
         run_loop("playerok-restore-expired", self._restore_expired_tick, 45, stop)
         run_loop("playerok-bump", self._bump_tick, 3, stop)
         run_loop("playerok-withdrawal", self._withdrawal_tick, 3, stop)
+        run_loop("playerok-key-reminder", remind_api_key, 3600, stop, first_delay=60)
         self._report_pending_deliveries()
 
     def chat_username(self, chat) -> str | None:

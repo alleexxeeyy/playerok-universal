@@ -12,6 +12,7 @@ logger = getLogger("universal.schedule")
 BUMP = "playerok.auto_bump_items"
 BUMP_CHECK = "playerok.auto_bump_items.check"
 WITHDRAWAL = "playerok.auto_withdrawal"
+API_KEY_REMINDER = "playerok.api_key_reminder"
 
 
 def to_timestamp(value) -> float | None:

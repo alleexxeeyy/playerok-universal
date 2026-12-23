@@ -9,6 +9,8 @@ from core import startup
 from core.access import is_signed, is_private
 from utils import (
     check_cookies,
+    cookies_closed,
+    parse_api_key,
     is_user_agent_valid,
     is_proxy_valid,
     is_proxy_alive,
@@ -30,7 +32,7 @@ PASS_CALLBACKS = ("destroy", "null_answer", "booterr:", "accreq:")
 class SetupMode(BaseFilter):
     async def __call__(self, event) -> bool:
         user = getattr(event, "from_user", None)
-        return startup.is_setup_mode() and user is not None and is_signed(user.id) and is_private(event) # в группе ввод кук увидели бы все участники
+        return startup.is_setup_mode() and user is not None and is_signed(user.id) and is_private(event) # в группе ввод ключа увидели бы все участники
 
 
 router.message.filter(SetupMode())
@@ -49,17 +51,29 @@ async def render_setup(message: types.Message, state: FSMContext, callback: type
     )
 
 
-async def ask_cookies(message: types.Message, state: FSMContext, callback: types.CallbackQuery = None, error: str = None, intro: str = None):
+async def ask_api_key(message: types.Message, state: FSMContext, callback: types.CallbackQuery = None, error: str = None, intro: str = None):
     data = await state.get_data()
-    await state.set_state(states.SetupStates.waiting_for_cookies)
-    text = templ.setup_cookies_text(1 if data.get("setup_wizard") else None, error)
+    await state.set_state(states.SetupStates.waiting_for_api_key)
+    text = templ.setup_api_key_text("1/2" if data.get("setup_wizard") else None, error)
     await throw_float_message(
         state=state,
         message=message,
         text=f"{intro}\n\n{text}" if intro else text,
-        reply_markup=templ.setup_input_kb(skip=False),
+        reply_markup=templ.setup_input_kb(skip=False, cookies=True),
         callback=callback,
         send=bool(intro)
+    )
+
+
+async def ask_cookies(message: types.Message, state: FSMContext, callback: types.CallbackQuery = None, error: str = None):
+    data = await state.get_data()
+    await state.set_state(states.SetupStates.waiting_for_cookies)
+    await throw_float_message(
+        state=state,
+        message=message,
+        text=templ.setup_cookies_text("1/3" if data.get("setup_wizard") else None, error),
+        reply_markup=templ.setup_input_kb(skip=False),
+        callback=callback
     )
 
 
@@ -69,7 +83,7 @@ async def ask_user_agent(message: types.Message, state: FSMContext, callback: ty
     await throw_float_message(
         state=state,
         message=message,
-        text=templ.setup_user_agent_text(2 if data.get("setup_wizard") else None, error),
+        text=templ.setup_user_agent_text("2/3" if data.get("setup_wizard") else None, error),
         reply_markup=templ.setup_input_kb(skip=bool(data.get("setup_wizard"))),
         callback=callback
     )
@@ -78,10 +92,11 @@ async def ask_user_agent(message: types.Message, state: FSMContext, callback: ty
 async def ask_proxy(message: types.Message, state: FSMContext, callback: types.CallbackQuery = None, error: str = None):
     data = await state.get_data()
     await state.set_state(states.SetupStates.waiting_for_proxy)
+    step = "2/2" if sett.get("config")["playerok"]["api"]["api_key"] else "3/3"
     await throw_float_message(
         state=state,
         message=message,
-        text=templ.setup_proxy_text(3 if data.get("setup_wizard") else None, error),
+        text=templ.setup_proxy_text(step if data.get("setup_wizard") else None, error),
         reply_markup=templ.setup_input_kb(skip=bool(data.get("setup_wizard"))),
         callback=callback
     )
@@ -97,9 +112,9 @@ async def open_home(message: types.Message, state: FSMContext, welcome: bool = F
         return await throw_float_message(state=state, message=message, text=text, reply_markup=templ.menu_kb(message.chat.id), send=True)
 
     problem = startup.get_problem() or {}
-    if problem.get("code") == "no_cookies": # свежая установка — ведём по шагам
+    if problem.get("code") == "no_login": # свежая установка — ведём по шагам
         await state.update_data(setup_wizard=True)
-        return await ask_cookies(message, state, intro=templ.owner_welcome_text() if welcome else "👋 Осталось подключить аккаунт Playerok")
+        return await ask_api_key(message, state, intro=templ.owner_welcome_text() if welcome else "👋 Осталось подключить аккаунт Playerok")
     await state.update_data(setup_wizard=False)
     await render_setup(message, state, send=True)
 
@@ -142,7 +157,7 @@ async def _next_step(message: types.Message, state: FSMContext, after: str, call
         return await run_check(message, state, callback)
     if after == "cookies":
         return await ask_user_agent(message, state, callback)
-    if after == "user_agent":
+    if after in ("api_key", "user_agent"):
         return await ask_proxy(message, state, callback)
     return await run_check(message, state, callback)
 
@@ -157,9 +172,9 @@ async def _is_command(message: types.Message, state: FSMContext) -> bool:
     return True
 
 
-def _set_api(key: str, value: str):
+def _set_api(**values):
     with sett.edit("config") as config:
-        config["playerok"]["api"][key] = value
+        config["playerok"]["api"].update(values)
 
 
 @router.callback_query(F.data == "setup_open")
@@ -168,9 +183,14 @@ async def callback_setup_open(callback: types.CallbackQuery, state: FSMContext):
     await render_setup(callback.message, state, callback)
 
 
+@router.callback_query(F.data == "setup_api_key")
+async def callback_setup_api_key(callback: types.CallbackQuery, state: FSMContext):
+    await ask_api_key(callback.message, state, callback)
+
+
 @router.callback_query(F.data == "setup_cookies")
 async def callback_setup_cookies(callback: types.CallbackQuery, state: FSMContext):
-    await ask_cookies(callback.message, state, callback)
+    await (ask_api_key if cookies_closed() else ask_cookies)(callback.message, state, callback)
 
 
 @router.callback_query(F.data == "setup_user_agent")
@@ -185,7 +205,7 @@ async def callback_setup_proxy(callback: types.CallbackQuery, state: FSMContext)
 
 @router.callback_query(F.data == "setup_remove_proxy")
 async def callback_setup_remove_proxy(callback: types.CallbackQuery, state: FSMContext):
-    _set_api("proxy", "")
+    _set_api(proxy="")
     await run_check(callback.message, state, callback)
 
 
@@ -199,6 +219,27 @@ async def callback_setup_skip(callback: types.CallbackQuery, state: FSMContext):
 @router.callback_query(F.data == "setup_check")
 async def callback_setup_check(callback: types.CallbackQuery, state: FSMContext):
     await run_check(callback.message, state, callback)
+
+
+@router.message(states.SetupStates.waiting_for_api_key)
+async def handler_setup_api_key(message: types.Message, state: FSMContext):
+    if await _is_command(message, state):
+        return
+    try:
+        api_key = parse_api_key(" ".join(await extract_lines(message)))
+    except Exception as e:
+        return await ask_api_key(message, state, error=e)
+    finally:
+        try: # ключ — это доступ к аккаунту, в истории чата ему не место
+            await message.delete()
+        except Exception:
+            pass
+
+    if not api_key:
+        return await ask_api_key(message, state, error="❌ Это не похоже на API-ключ Playerok — он начинается с plk_, скопируйте его целиком")
+
+    _set_api(api_key=api_key)
+    await _next_step(message, state, "api_key")
 
 
 @router.message(states.SetupStates.waiting_for_cookies)
@@ -215,13 +256,15 @@ async def handler_setup_cookies(message: types.Message, state: FSMContext):
         except Exception:
             pass
 
+    if cookies_closed(): # ввод открыли до отключения кук — ключ ими не затираем
+        return await ask_api_key(message, state)
     if not check_cookies(str_cookies):
         return await ask_cookies(
             message, state,
             error="❌ Это не похоже на Cookie-данные Playerok — нужен формат Header String, в нём есть token=... или refresh=..."
         )
 
-    _set_api("cookies", str_cookies)
+    _set_api(cookies=str_cookies, api_key="") # с ключом бот на куки не смотрит
     await _next_step(message, state, "cookies")
 
 
@@ -231,9 +274,10 @@ async def handler_setup_user_agent(message: types.Message, state: FSMContext):
         return
     user_agent = message.text.strip()
     if not is_user_agent_valid(user_agent):
-        return await ask_user_agent(message, state, error="❌ Неверный формат User Agent — в нём не должно быть русских символов")
+        error = "❌ Это API-ключ, а не User Agent — для него есть отдельная кнопка" if parse_api_key(user_agent) else "❌ Неверный формат User Agent — в нём не должно быть русских символов"
+        return await ask_user_agent(message, state, error=error)
 
-    _set_api("user_agent", user_agent)
+    _set_api(user_agent=user_agent)
     await _next_step(message, state, "user_agent")
 
 
@@ -249,7 +293,7 @@ async def handler_setup_proxy(message: types.Message, state: FSMContext):
     if not await asyncio.to_thread(is_proxy_alive, proxy):
         return await ask_proxy(message, state, error="❌ Прокси не отвечает — нет подключения к playerok.com через него")
 
-    _set_api("proxy", proxy)
+    _set_api(proxy=proxy)
     await _next_step(message, state, "proxy")
 
 
@@ -268,6 +312,8 @@ async def handler_setup_wrong_input(message: types.Message, state: FSMContext):
 async def handler_setup_any(message: types.Message, state: FSMContext):
     if message.text and message.text.startswith("/restart"):
         raise SkipHandler()
+    if parse_api_key(message.text): # ключ прислали, не открыв шаг, — например, бот перезапустился
+        return await handler_setup_api_key(message, state)
     await render_setup(message, state)
 
 

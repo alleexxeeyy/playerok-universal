@@ -17,7 +17,7 @@ class BotCheckError(PlayerokError):
         self.url = url
         super().__init__(
             "Бот-проверка Playerok заметила подозрительную активность. "
-            "Обновите cookies (token и __ddg5_) и убедитесь, что запросы идут с того же IP и User-Agent, "
+            "Войдите по API-ключу или обновите cookies и убедитесь, что запросы идут с того же IP и User-Agent, "
             "под которыми вы авторизовывались на сайте"
         )
 
@@ -45,4 +45,4 @@ class GraphQLError(PlayerokError):
 
 class UnauthorizedError(PlayerokError):
     def __init__(self):
-        super().__init__("Не удалось подключиться к аккаунту Playerok. Проверьте token или cookies")
+        super().__init__("Не удалось подключиться к аккаунту Playerok. Проверьте API-ключ: он мог истечь, или его отозвали (при входе по кукам — token или cookies)")

@@ -105,6 +105,7 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
         exact = {
             calls.MenuNavigation(to=to).pack() for to in ("auth", "conn", "withdrawal", "logs", "configs", "updates")
         } | {
+            "enter_api_key", "remind_api_key", "clean_api_key", "session_api_key",
             "enter_cookies", "enter_user_agent", "session_cookies", "session_cookies_cancel",
             "enter_pl_proxy", "enter_tg_proxy", "enter_requests_timeout",
             "clean_pl_proxy", "clean_tg_proxy",
@@ -131,6 +132,7 @@ def _owner_only_rules() -> tuple[set, tuple, set]:
         st = {
             states.SystemStates.waiting_for_access_confirm, states.SystemStates.waiting_for_signed_user_id,
             states.SystemStates.waiting_for_shared_user,
+            states.SettingsStates.waiting_for_api_key, states.SettingsStates.waiting_for_session_api_key,
             states.SettingsStates.waiting_for_cookies, states.SettingsStates.waiting_for_session_cookies,
             states.SettingsStates.waiting_for_user_agent, states.SettingsStates.waiting_for_requests_timeout,
             states.SettingsStates.waiting_for_pl_proxy, states.SettingsStates.waiting_for_tg_proxy,
@@ -329,7 +331,8 @@ MENU_ENTRIES = (
     "ChatPage", "DealPage", "ItemPage", "TransactionPage", "ReviewPage", "ReleasePage",
 )
 MENU_ENTRY_CALLBACKS = PUBLIC_CALLBACKS + (
-    "install_update", "restart_bot", "module_check_restart", "setup_open", "session_cookies", "session_cookies_cancel"
+    "install_update", "restart_bot", "module_check_restart", "setup_open", "session_cookies", "session_cookies_cancel",
+    "session_api_key", "remind_api_key"
 )
 
 _menu_entry = None

@@ -18,12 +18,12 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from logging import getLogger
-from typing import Any, Callable, Iterator, Literal
+from typing import Any, Awaitable, Callable, Iterator, Literal
 
 from curl_cffi import AsyncSession, CurlECode, CurlError, CurlMime, Response
 from curl_cffi.requests.exceptions import SessionClosed
 
-from .errors import BotCheckError, NetworkError
+from .errors import BotCheckError, NetworkError, UnauthorizedError
 
 
 logger = getLogger("playerokapi")
@@ -31,6 +31,9 @@ logger = getLogger("playerokapi")
 BASE_URL = "https://playerok.com"
 GRAPHQL_URL = f"{BASE_URL}/graphql"
 WS_URL = "wss://ws.playerok.com/graphql"
+# вход по API-ключу
+KEY_GRAPHQL_URL = "https://public-api.playerok.com/v2/graphql"
+KEY_WS_URL = "wss://public-api.playerok.com/v2/graphql"
 
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 
@@ -89,6 +92,17 @@ def parse_cookies(
     return {"token": token or "", "__ddg5_": ddg5 or ""}
 
 
+def clean_api_key(api_key: str | None) -> str | None:
+    if not api_key:
+        return None
+    key = api_key.strip()
+    if key[:7].lower() in ("bearer", "bearer "): # из инструкции Playerok ключ часто копируют вместе с Bearer
+        key = key[7:].strip()
+    if not key.isascii() or not key.isprintable() or " " in key:
+        raise ValueError("В API-ключе Playerok не должно быть пробелов, переносов строк и русских букв")
+    return key or None
+
+
 def jwt_claims(token: str | None) -> dict:
     try:
         payload = token.split(".")[1]
@@ -138,6 +152,12 @@ def auth_set_cookies(resp: Response) -> dict[str, str | None]:
         if name in AUTH_COOKIES:
             cookies[name] = None if _is_expired_cookie(value, attrs) else value
     return cookies
+
+
+def server_clock_offset(resp: Response) -> float | None:
+    # на сколько часы Playerok впереди часов ПК: на ПК они могут отставать или спешить на часы
+    try: return parsedate_to_datetime(resp.headers.get("Date")).timestamp() - time.time()
+    except Exception: return None
 
 
 def is_unauthenticated(resp: Response) -> bool:
@@ -481,11 +501,13 @@ class Transport:
         impersonate: str = "chrome",
         request_gate: RequestGate | None = None,
         on_cookies_update: Callable[[dict[str, str]], Any] | None = None,
-        on_session_ended: Callable[[], Any] | None = None
+        on_session_ended: Callable[[], Any] | None = None,
+        api_key: str | None = None
     ):
         if min(max_concurrent_requests, retries, rate_limit_retries) < 1:
             raise ValueError("max_concurrent_requests, retries и rate_limit_retries должны быть не меньше 1")
 
+        self.api_key = clean_api_key(api_key)
         self.cookies = cookies
         self.user_agent = user_agent or DEFAULT_USER_AGENT
         self.proxy = proxy
@@ -504,6 +526,7 @@ class Transport:
         self._session: AsyncSession | None = None
         self._inflight: dict[int, int] = {}
         self._pause_until = 0.0
+        self.clock_offset = 0.0
 
         self.on_cookies_update = on_cookies_update
         self.on_session_ended = on_session_ended
@@ -516,13 +539,37 @@ class Transport:
         self._refreshed_at = 0.0
         self._refresh_retry_at = 0.0
         self._refresh_blocked_until = 0.0
+        self._key_rejected = False
+        self._key_notified_until = 0.0
         self._access_expires_at = jwt_claims(cookies.get("access")).get("exp")
 
     @property
     def cookie_header(self) -> str:
         return "; ".join(f"{k}={v}" for k, v in self.cookies.items())
 
+    @property
+    def graphql_url(self) -> str:
+        return KEY_GRAPHQL_URL if self.api_key else GRAPHQL_URL
+
+    @property
+    def ws_url(self) -> str:
+        return KEY_WS_URL if self.api_key else WS_URL
+
+    def ws_init_payload(self) -> dict[str, Any]:
+        if self.api_key:
+            return {"Authorization": f"Bearer {self.api_key}"}
+        return {"x-gql-op": "ws-subscription", "x-gql-path": "/chats/[id]", "x-timezone-offset": -180}
+
     def graphql_headers(self, operation: str) -> dict[str, str]:
+        if self.api_key:
+            return {
+                "accept-language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+                "apollo-require-preflight": "true",
+                "authorization": f"Bearer {self.api_key}",
+                "content-type": "application/json",
+                "user-agent": self.user_agent,
+                "x-apollo-operation-name": operation,
+            }
         return {
             "accept-language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
             "access-control-allow-headers": "sentry-trace, baggage",
@@ -671,6 +718,9 @@ class Transport:
                     timeout=self.timeout
                 )
                 _drop_jar_auth_cookies(session)
+                offset = server_clock_offset(resp)
+                if offset is not None:
+                    self.clock_offset = offset
                 return resp
             except (CurlError, OSError) as e:
                 error = str(e).strip() or traceback.format_exc()
@@ -722,6 +772,8 @@ class Transport:
         return None
 
     def _absorb_cookies(self, resp: Response) -> bool:
+        if self.api_key:
+            return False
         new = auth_set_cookies(resp)
         if not new:
             return False
@@ -790,6 +842,8 @@ class Transport:
         return await self.request("POST", REFRESH_URL, headers=headers, inspect_body=False, notify_cookies=False)
 
     async def refresh_session(self, generation: int | None = None) -> str:
+        if self.api_key:
+            return "not-applicable"
         self._bind_loop()
         async with self._auth_lock:
             if generation is not None and generation != self.auth_generation:
@@ -842,16 +896,39 @@ class Transport:
             return status
 
         logger.debug(f"Playerok не продлил сессию: {status}")
-        if status == "session-ended" and self.on_session_ended:
-            try:
-                result = self.on_session_ended()
-                if inspect.isawaitable(result):
-                    await result
-            except Exception:
-                logger.debug(f"Ошибка в on_session_ended: {traceback.format_exc()}")
+        if status == "session-ended":
+            await self._notify_session_ended()
         return status
 
+    async def _notify_session_ended(self):
+        if not self.on_session_ended:
+            return
+        try:
+            result = self.on_session_ended()
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            logger.debug(f"Ошибка в on_session_ended: {traceback.format_exc()}")
+
+    async def send_with_key(self, send: Callable[[], Awaitable[Response]]) -> Response:
+        resp = await send()
+        if resp.status_code == 401 and not self._key_rejected:
+            # с 401 запрос не выполнялся, повторить можно любой: прежде чем решить, что ключ отозван, переспрашиваем
+            await _sleep(1)
+            resp = await send()
+        self._key_rejected = resp.status_code == 401
+        if not self._key_rejected:
+            return resp
+
+        if _wall() >= self._key_notified_until:
+            self._key_notified_until = _wall() + SESSION_ENDED_BLOCK
+            logger.debug("Playerok не принял API-ключ")
+            await self._notify_session_ended()
+        raise UnauthorizedError()
+
     async def ensure_fresh_access(self) -> bool:
+        if self.api_key:
+            return False
         if not self.cookies.get("refresh") or _wall() < self._refresh_blocked_until:
             return False
         expires_at = self._access_expires_at

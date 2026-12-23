@@ -5,7 +5,7 @@ from typing import Any
 
 from curl_cffi import Response
 
-from ._http import GRAPHQL_URL, Transport, is_unauthenticated
+from ._http import Transport, is_unauthenticated
 from ._queries import PERSISTED_QUERIES, QUERIES
 from .errors import GraphQLError, HTTPError
 
@@ -30,7 +30,7 @@ def _parse_response(operation: str, resp: Response) -> dict[str, Any]:
 async def _send(transport: Transport, operation: str, variables: dict[str, Any]) -> Response:
     headers = transport.graphql_headers(operation) # заново на каждый запрос: куки могли обновиться
 
-    if operation in PERSISTED_QUERIES:
+    if operation in PERSISTED_QUERIES and not transport.api_key:
         params = {
             "operationName": operation,
             "variables": json.dumps(variables),
@@ -41,7 +41,7 @@ async def _send(transport: Transport, operation: str, variables: dict[str, Any])
                 }
             })
         }
-        return await transport.request("GET", GRAPHQL_URL, headers=headers, params=params)
+        return await transport.request("GET", transport.graphql_url, headers=headers, params=params)
     elif operation in QUERIES:
         payload = {
             "operationName": operation,
@@ -49,7 +49,7 @@ async def _send(transport: Transport, operation: str, variables: dict[str, Any])
             "variables": variables
         }
         return await transport.request(
-            "POST", GRAPHQL_URL, headers=headers, json=payload, idempotent=not _is_mutation(operation)
+            "POST", transport.graphql_url, headers=headers, json=payload, idempotent=not _is_mutation(operation)
         )
     raise KeyError(f"Неизвестная операция GraphQL: {operation}")
 
@@ -62,6 +62,9 @@ async def execute(
     variables = variables or {}
     if operation not in PERSISTED_QUERIES and operation not in QUERIES:
         raise KeyError(f"Неизвестная операция GraphQL: {operation}")
+
+    if transport.api_key:
+        return _parse_response(operation, await transport.send_with_key(lambda: _send(transport, operation, variables)))
 
     await transport.ensure_fresh_access()
     generation = transport.auth_generation
@@ -97,7 +100,10 @@ async def upload(
     async def send() -> Response:
         headers = transport.graphql_headers(operation)
         del headers["content-type"] # boundary multipart'а проставит curl
-        return await transport.request("POST", GRAPHQL_URL, headers=headers, form=form, files=parts, idempotent=False)
+        return await transport.request("POST", transport.graphql_url, headers=headers, form=form, files=parts, idempotent=False)
+
+    if transport.api_key:
+        return _parse_response(operation, await transport.send_with_key(send))
 
     await transport.ensure_fresh_access()
     generation = transport.auth_generation

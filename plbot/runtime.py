@@ -145,7 +145,7 @@ class PlayerokRuntime:
         from playerokapi import Client, Dispatcher, Router
         from playerokapi.dispatcher import EventType
 
-        from utils import notify_pl_session_ended, save_pl_cookies
+        from utils import notify_pl_session_ended, pl_login, save_pl_cookies
 
         api = sett.get("config")["playerok"]["api"]
 
@@ -162,8 +162,7 @@ class PlayerokRuntime:
             except RuntimeError: pass # движок останавливают
 
         client = Client(
-            cookies=api["cookies"],
-            user_agent=api["user_agent"] or None,
+            **pl_login(api),
             proxy=normalize_proxy(api["proxy"]) or None,
             timeout=api["requests_timeout"] or 30,
             request_gate=gate.get_request_gate(),

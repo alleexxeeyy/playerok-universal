@@ -98,7 +98,7 @@ async def apply_import(state: FSMContext, message: Message, user_id: int, keep_s
 async def send_export(callback: CallbackQuery, state: FSMContext, path: str):
     await callback.message.answer_document(
         document=FSInputFile(path),
-        caption="❗ В файле лежат ваши <b>Cookie-данные, токен Telegram бота и ключ-пароль</b> — не пересылайте его третьим лицам",
+        caption="❗ В файле лежат ваши <b>API-ключ, Cookie-данные, токен Telegram бота и ключ-пароль</b> — не пересылайте его третьим лицам",
         parse_mode="HTML",
         reply_markup=templ.destroy_kb()
     )

@@ -15,7 +15,7 @@ from threading import Thread, Lock
 from urllib.parse import urlparse, unquote, quote
 from logging import getLogger
 from colorama import Fore
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from collections import Counter
 
 from playerokapi.account import Account
@@ -198,7 +198,7 @@ def is_token_valid(token: str) -> bool:
 
 
 def is_user_agent_valid(ua: str) -> bool:
-    if not ua or not (10 <= len(ua) <= 512):
+    if not ua or not (10 <= len(ua) <= 512) or "plk_" in ua: # ключ прислали не туда — на экран ему нельзя
         return False
     allowed_chars = string.ascii_letters + string.digits + string.punctuation + ' '
     return all(c in allowed_chars for c in ua)
@@ -567,6 +567,43 @@ TG_RETRY_DELAYS = (10, 30, 60, 120, 300)
 NOT_CONFIGURED_EXIT_DELAY = 60
 _console_queue: queue.Queue | None = None
 
+COOKIES_LAST_DAY = date(2027, 1, 31) # с 1 февраля Playerok пускает ботов только по API-ключу
+KEY_REMINDER_DAILY_FROM = date(2027, 1, 24)
+_API_KEY_RE = re.compile(r"plk_[A-Za-z0-9_-]{16,250}")
+
+
+def parse_api_key(text: str) -> str | None:
+    # ключ часто присылают с подписью или вместе с Bearer — берём сам ключ, если он в тексте один
+    parts = re.split(r"[\s\"'`<>«»:;,!?=()\[\]{}]+", text or "")
+    keys = {part.strip(".") for part in parts if _API_KEY_RE.fullmatch(part.strip("."))}
+    return keys.pop() if len(keys) == 1 else None
+
+
+def mask_api_key(key: str) -> str:
+    return f"{key[:12]}***" if key else "" # эти же первые символы видны в списке ключей на сайте
+
+
+def pl_login(api: dict, api_key: str = None) -> dict:
+    api_key = api_key or api["api_key"]
+    if api_key:
+        return {"api_key": api_key}
+    return {"cookies": api["cookies"], "user_agent": api["user_agent"] or None}
+
+
+def moscow_today() -> date:
+    return datetime.now(pytz.timezone("Europe/Moscow")).date()
+
+
+def cookies_closed() -> bool:
+    return moscow_today() > COOKIES_LAST_DAY
+
+
+def works_by_api_key() -> bool:
+    # запущенный бот держится за вход, с которым стартовал, а в конфиге уже может лежать новый
+    from plbot.playerokbot import get_playerok_bot
+    client = getattr(get_playerok_bot(), "client", None)
+    return bool(client.api_key if client else sett.get("config")["playerok"]["api"]["api_key"])
+
 
 def check_cookies(str_cookies: str) -> bool:
     if not is_cookies_valid(str_cookies):
@@ -610,37 +647,77 @@ def notify_pl_session_ended():
         from core.console import log_panel
         from plbot.playerokbot import get_playerok_bot
 
-        if startup.is_setup_mode() or not getattr(get_playerok_bot(), "client", None):
+        client = getattr(get_playerok_bot(), "client", None)
+        if startup.is_setup_mode() or not client:
             return
 
-        cookies = sett.get("config")["playerok"]["api"]["cookies"]
+        by_key = bool(client.api_key)
+        login = client.api_key or sett.get("config")["playerok"]["api"]["cookies"]
         with _session_ended_lock:
-            if _session_ended_for == cookies:
+            if _session_ended_for == login:
                 return
-            _session_ended_for = cookies
+            _session_ended_for = login
 
-        log_panel(
-            logger, "▲ Сессия Playerok закончилась",
-            body="Playerok больше не принимает Cookie-данные бота — скорее всего, из аккаунта вышли на сайте.\n"
-                 f"{Fore.LIGHTWHITE_EX}Пришлите свежие в Telegram боте — после этого бот перезапустится сам.",
-            level=logging.WARNING, color="red"
-        )
+        if by_key:
+            log_panel(
+                logger, "▲ API-ключ Playerok больше не работает",
+                body="Playerok не принимает API-ключ бота — скорее всего, его срок закончился или его отозвали.\n"
+                     f"{Fore.LIGHTWHITE_EX}Пришлите новый в Telegram боте — после этого бот перезапустится сам.",
+                level=logging.WARNING, color="red"
+            )
+        else:
+            log_panel(
+                logger, "▲ Сессия Playerok закончилась",
+                body=f"{cookies_refused_text()}.\n"
+                     f"{Fore.LIGHTWHITE_EX}Пришлите API-ключ в Telegram боте — после этого бот перезапустится сам.",
+                level=logging.WARNING, color="red"
+            )
         # рассылка — в своём потоке: недоступный Telegram не должен держать поток, который работает с Playerok
-        Thread(target=_send_session_ended, args=(cookies,), daemon=True).start()
+        Thread(target=_send_session_ended, args=(login, by_key), daemon=True).start()
     except Exception as e:
         logger.error(f"{Fore.LIGHTRED_EX}Не удалось сообщить о закончившейся сессии Playerok: {Fore.WHITE}{e}")
 
 
-def _send_session_ended(cookies: str):
+def cookies_refused_text() -> str:
+    if cookies_closed():
+        return "Playerok больше не пускает ботов по Cookie-данным — нужен API-ключ"
+    return "Playerok больше не принимает Cookie-данные бота — скорее всего, из аккаунта вышли на сайте"
+
+
+def _send_session_ended(login: str, by_key: bool):
     global _session_ended_for
     from core import notify
     from tgbot import templates as templ
 
-    sent = [notify.send_message(user_id, templ.session_ended_text(), templ.session_ended_kb()) for user_id in notify.signed_users()]
+    sent = [notify.send_message(user_id, templ.session_ended_text(by_key), templ.session_ended_kb()) for user_id in notify.signed_users()]
     if not any(sent):
         with _session_ended_lock: # никому не дошло — повторим при следующей проверке аккаунта
-            if _session_ended_for == cookies:
+            if _session_ended_for == login:
                 _session_ended_for = None
+
+
+def remind_api_key():
+    from core import notify
+    from core.console import log_panel
+    from core.schedule import API_KEY_REMINDER, schedule
+    from tgbot import templates as templ
+
+    today = moscow_today()
+    if sett.get("config")["playerok"]["api"]["api_key"] or today > COOKIES_LAST_DAY:
+        return
+    if not schedule.is_due(API_KEY_REMINDER, 86400 if today >= KEY_REMINDER_DAILY_FROM else 86400 * 7):
+        return
+
+    users = notify.signed_users()
+    if users and not any([notify.send_message(user_id, templ.api_key_reminder_text(), templ.api_key_reminder_kb()) for user_id in users]):
+        return # Telegram недоступен — попробуем через час
+    schedule.mark_run(API_KEY_REMINDER)
+    log_panel(
+        logger, "🔑 Переведите бота на API-ключ Playerok",
+        body=f"Вход по Cookie-данным работает до {COOKIES_LAST_DAY.strftime('%d.%m.%Y')} включительно, потом Playerok пустит бота только по API-ключу.\n"
+             f"{Fore.LIGHTWHITE_EX}Выпустите ключ на playerok.com/api-keys и пришлите его в Telegram боте: Авторизация → API-ключ.",
+        level=logging.WARNING
+    )
 
 
 def create_pl_account() -> Account:
@@ -648,8 +725,7 @@ def create_pl_account() -> Account:
     api = sett.get("config")["playerok"]["api"]
     _pl_cookies_base = api["cookies"]
     account = Account(
-        cookies=api["cookies"],
-        user_agent=api["user_agent"],
+        **pl_login(api),
         requests_timeout=api["requests_timeout"],
         proxy=normalize_proxy(api["proxy"]) or None,
         on_cookies_update=_on_legacy_cookies_update,
@@ -963,33 +1039,50 @@ def is_proxy_alive(proxy: str, url: str = "https://playerok.com", timeout: int =
         return False
 
 
-def diagnose_playerok() -> dict | None:
+def diagnose_playerok(api_key: str = None) -> dict | None:
     api = sett.get("config")["playerok"]["api"]
+    by_key = bool(api_key or api["api_key"])
 
-    if not api["cookies"]:
-        return {"code": "no_cookies", "text": "Не указаны Cookie-данные аккаунта Playerok", "transient": False}
+    if not by_key and not api["cookies"]:
+        return {"code": "no_login", "text": "Не указан API-ключ Playerok", "transient": False}
 
     if api["proxy"] and not is_proxy_alive(api["proxy"]):
         return {"code": "proxy", "text": "Прокси для Playerok не отвечает", "transient": True}
 
     # запросы к Playerok сами повторяются на 429/5xx с паузами до 2 минут — ограничиваем общее время проверки
     try:
-        profile = _run_with_timeout(_probe_playerok, DIAGNOSE_TIMEOUT)
+        profile = _run_with_timeout((lambda: _probe_playerok(api_key)) if api_key else _probe_playerok, DIAGNOSE_TIMEOUT)
     except FutureTimeout:
         return {"code": "server", "text": f"Playerok не ответил за {DIAGNOSE_TIMEOUT} сек", "transient": True}
     except UnauthorizedError:
+        if by_key:
+            return {
+                "code": "api_key",
+                "text": "Playerok не принял API-ключ — скорее всего, его срок закончился или его отозвали. Выпустите новый на playerok.com/api-keys",
+                "transient": False
+            }
+        if cookies_closed():
+            return {"code": "cookies", "text": cookies_refused_text(), "transient": False}
         return {
             "code": "cookies",
             "text": "Playerok не принял Cookie-данные — скорее всего, они устарели. Скопируйте свежие из браузера, где вы вошли в аккаунт",
             "transient": False
         }
     except BotCheckError:
+        if by_key:
+            return {
+                "code": "bot_check",
+                "text": "Playerok включил проверку на бота — попробуйте ещё раз позже или подключите прокси",
+                "transient": True
+            }
         return {
             "code": "bot_check",
             "text": "Playerok включил проверку на бота — нужны свежие Cookie-данные из браузера, где вы вошли в аккаунт",
             "transient": False
         }
     except HTTPError as e:
+        if e.status_code == 403:
+            return {"code": "server", "text": "Playerok отказал в доступе (ошибка 403) — проверьте, не заблокирован ли аккаунт", "transient": True}
         return {"code": "server", "text": f"Playerok временно не отвечает (ошибка {e.status_code})", "transient": True}
     except Exception as e:
         reason = str(e).strip()
@@ -1009,7 +1102,7 @@ def diagnose_playerok() -> dict | None:
     return None
 
 
-def _probe_playerok():
+def _probe_playerok(api_key: str = None):
     from playerokapi import Client
     from core import gate
 
@@ -1018,8 +1111,7 @@ def _probe_playerok():
     async def probe():
         # Playerok может продлить сессию прямо на проверке — новые токены сохраняем, иначе старые уже не примут
         async with Client(
-            cookies=api["cookies"],
-            user_agent=api["user_agent"] or None,
+            **pl_login(api, api_key),
             proxy=normalize_proxy(api["proxy"]) or None,
             timeout=api["requests_timeout"] or 30,
             request_gate=gate.get_request_gate(),

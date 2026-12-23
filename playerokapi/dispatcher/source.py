@@ -7,13 +7,13 @@ import traceback
 import uuid
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from logging import getLogger
 from typing import TYPE_CHECKING, Any
 
 from curl_cffi import CurlWsFlag
 from curl_cffi.requests import AsyncSession
 
-from .._http import WS_URL
 from .._queries import QUERIES
 from ..models import Chat, ChatMessage, ChatType, Deal
 from .events import (
@@ -47,6 +47,13 @@ _STATUS_EVENTS = {
 
 class _WsClosed(ConnectionError):
     pass
+
+
+@dataclass
+class _Polled:
+    last_id: str | None
+    since: float # более ранние сообщения уже разобраны или пришли до запуска
+    rechecks: int = 0
 
 
 def _ts(message: ChatMessage | None) -> float:
@@ -88,10 +95,14 @@ class EventSource:
     """ Не чаще, чем раз в сколько секунд проверять новые чаты. """
     new_chats_poll_interval = 15
     """ Как часто проверять новые чаты, если WebSocket ничего не подсказал. """
+    messages_poll_interval = 5
+    """ Как часто проверять новые сообщения при входе по API-ключу: WebSocket по ключу подключается, но события может не присылать. """
     review_check_delay = 30
     """ Как часто проверять отзыв по сделке. """
     review_check_tries = 30
     """ Сколько раз проверять отзыв по сделке, прежде чем перестать. """
+    history_delay = 1
+    """ Пауза перед повторным запросом истории чата: она отстаёт от списка чатов на пару секунд. """
     restart_delay = 10
     """ Через сколько секунд перезапускать упавшую фоновую задачу. """
 
@@ -117,6 +128,11 @@ class EventSource:
         self._review_deals: dict[str, dict[str, float]] = {}
         self._possible_new_chat = asyncio.Event()
         self._last_chats_check = 0.0
+        self._polled: dict[str, _Polled] = {}
+        self._polled_newest = 0.0
+        self._polled_at = 0.0
+        self._polled_ready = False
+        self._polled_failed = False
 
         self._ws: Any = None
         self._send_lock = asyncio.Lock()
@@ -128,7 +144,6 @@ class EventSource:
         self._ws_last_recv = 0.0
         self._ws_lost_at: float | None = None
         self._ws_alarm = False
-        self._clock_offset = 0.0
 
     async def listen(self) -> AsyncIterator[BaseEvent]:
         """
@@ -155,13 +170,16 @@ class EventSource:
             chats = await self._fetch_chats(24)
         except Exception:
             logger.debug(f"Не удалось получить чаты при запуске: {traceback.format_exc()}")
-            chats = []
+            chats = None
         if self._started or self._closed:
             return
         self._started = True
+        self._polled_ready = chats is not None
+        chats = chats or []
 
         for chat, raw in chats:
             self._chats[chat.id] = (chat, raw)
+        self._start_polling_from(chats)
         self._mark_old_last_messages(chats)
         for chat, raw in chats:
             self._put(ChatInitializedEvent(chat, raw={"chat": raw}))
@@ -171,6 +189,8 @@ class EventSource:
         if self.new_messages:
             self._spawn_forever(self._ws_loop)
             self._spawn_forever(self._deals_loop)
+            if self.client._transport.api_key:
+                self._spawn_forever(self._poll_loop)
         if self.new_reviews:
             self._spawn_forever(self._reviews_loop)
 
@@ -275,6 +295,10 @@ class EventSource:
     def _should_emit(self, message: ChatMessage) -> bool:
         # свои сообщения не выдаём, кроме служебных ({{...}}) — одинаково для WS, догона и поллинга
         return not self._is_own(message) or (message.text or "").startswith("{{")
+
+    @property
+    def _clock_offset(self) -> float:
+        return self.client._transport.clock_offset
 
     def _server_now(self) -> float:
         return time.time() + self._clock_offset
@@ -387,11 +411,12 @@ class EventSource:
             "origin": "https://playerok.com",
             "pragma": "no-cache",
             "sec-websocket-protocol": "graphql-transport-ws",
-            "cookie": transport.cookie_header,
             "user-agent": transport.user_agent
         }
+        if not transport.api_key:
+            headers["cookie"] = transport.cookie_header
         return await asyncio.wait_for(
-            self._ws_session.ws_connect(WS_URL, headers=headers, timeout=self.connect_timeout),
+            self._ws_session.ws_connect(transport.ws_url, headers=headers, timeout=self.connect_timeout),
             self.connect_timeout + 5
         )
 
@@ -463,7 +488,7 @@ class EventSource:
         self._spawn(self._reader(self._ws, frames), conn=True)
         await self._send({
             "type": "connection_init",
-            "payload": {"x-gql-op": "ws-subscription", "x-gql-path": "/chats/[id]", "x-timezone-offset": -180}
+            "payload": self.client._transport.ws_init_payload()
         })
         ack_deadline = time.monotonic() + self.connect_timeout
 
@@ -550,8 +575,6 @@ class EventSource:
             # одно сообщение могут прислать дважды (двойная подписка) или его уже выпустил догон
             if not self._claim_msg(message):
                 return
-            if message.created_at:
-                self._clock_offset = _ts(message) - time.time()
             if not self._should_emit(message):
                 return
             chat, chat_raw = known
@@ -653,6 +676,91 @@ class EventSource:
 
             await asyncio.sleep(0.5)
         return True
+
+    def _start_polling_from(self, chats: list[tuple[Chat, dict]], since: float = float("inf")):
+        for chat, _ in chats:
+            last = chat.last_message
+            if last and last.id:
+                self._polled[chat.id] = _Polled(last.id, _ts(last)) if _ts(last) < since else _Polled(None, since)
+                self._polled_newest = max(self._polled_newest, _ts(last))
+        self._polled_at = time.time()
+
+    async def _poll_loop(self):
+        while True:
+            await asyncio.sleep(self.messages_poll_interval)
+            try:
+                await self._poll_messages()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug(f"Ошибка проверки новых сообщений: {traceback.format_exc()}")
+
+    async def _fetch_history(self, chat_id: str, last_id: str) -> list[tuple[ChatMessage, dict]]:
+        messages = []
+        for attempt in range(3):
+            if attempt:
+                await asyncio.sleep(self.history_delay)
+            messages = await self._fetch_messages(chat_id, 24)
+            if any(message.id == last_id for message, _ in messages):
+                break
+        return messages
+
+    def _is_polled(self, chat: Chat) -> bool:
+        known = self._polled.get(chat.id)
+        return bool(known and chat.last_message and known.last_id == chat.last_message.id and not known.rechecks)
+
+    async def _poll_messages(self):
+        # новое ищем по последнему виденному сообщению чата
+        gap = time.time() - self._polled_at
+        full = gap > 60 or self._polled_failed or not self._polled_ready
+        chats = await self._fetch_chats(24 if full else 12)
+        if not full and len(chats) == 12 and not any(self._is_polled(chat) for chat, _ in chats):
+            chats = await self._fetch_chats(24) # новое во всех чатах — оно может быть и ниже
+        if not self._polled_ready: # чаты при запуске не загрузились — выдаём только то, что пришло после него
+            self._start_polling_from(chats, self._started_at + self._clock_offset)
+            self._polled_ready = True
+        self._polled_at = time.time()
+        self._polled_failed = False
+        new_chat_since = self._polled_newest - 30 if self._polled_newest else 0
+        # после долгого простоя старое не выдаём
+        oldest = self._server_now() - self.catch_up_max_age if gap > self.catch_up_max_age else 0
+
+        for chat, chat_raw in chats:
+            last = chat.last_message
+            if not last or not last.id:
+                continue
+            known = self._polled.setdefault(chat.id, _Polled(None, new_chat_since))
+            is_new = last.id != known.last_id
+            if not is_new and not known.rechecks:
+                continue
+            since = max(known.since, oldest)
+            # соседние сообщения могут появиться в истории позже последнего — доберём их на двух следующих опросах
+            rechecks = 2 if is_new else known.rechecks - 1
+            if _ts(last) >= since:
+                try:
+                    messages = await self._fetch_history(chat.id, last.id)
+                except Exception:
+                    logger.debug(f"Не удалось получить новые сообщения чата {chat.id}: {traceback.format_exc()}")
+                    self._polled_failed = True # этот чат проверим ещё раз
+                    continue
+                if not rechecks and all(message.id != last.id for message, _ in messages):
+                    # в истории так и не появилось — берём из списка чатов (картинки там без ссылок)
+                    last_raw = chat_raw.get("lastMessage")
+                    messages.insert(0, (last, last_raw if isinstance(last_raw, dict) else {}))
+                await self._emit_polled(chat, chat_raw, [(message, raw) for message, raw in messages if _ts(message) > since])
+            self._polled[chat.id] = _Polled(last.id, since if rechecks else max(since, _ts(last)), rechecks)
+            self._polled_newest = max(self._polled_newest, _ts(last))
+
+    async def _emit_polled(self, chat: Chat, chat_raw: dict, messages: list[tuple[ChatMessage, dict]]):
+        if chat.id not in self._chats:
+            self._remember_chat(chat, chat_raw)
+            self._put(ChatInitializedEvent(chat, raw={"chat": chat_raw}))
+        for message, message_raw in sorted(reversed(messages), key=lambda pair: _ts(pair[0])): # история идёт от новых к старым
+            if self._claim_msg(message) and self._should_emit(message):
+                self._spawn(self._process_message(chat, chat_raw, message, message_raw))
+        if self._acked_subscribed and not self._is_chat_subscribed(chat.id):
+            try: await self._subscribe_chat(chat.id)
+            except Exception: pass # соединение рвётся — подпишемся на следующем
 
     async def _deals_loop(self):
         while True:

@@ -23,7 +23,7 @@ class Client(ChatsMixin, DealsMixin, ItemsMixin, GamesMixin, FinanceMixin, Users
 
     .. code-block:: python
 
-        async with Client(cookies="token=...; __ddg1_=...", user_agent="...") as client:
+        async with Client(api_key="plk_...") as client:
             print(client.me.username, client.me.balance.available)
             chats = await client.get_chats()
 
@@ -54,6 +54,10 @@ class Client(ChatsMixin, DealsMixin, ItemsMixin, GamesMixin, FinanceMixin, Users
 
     :param on_session_ended: Функция (обычная или async), которую клиент вызывает, когда Playerok отказал в продлении сессии (например, из аккаунта вышли в браузере), _опционально_.
     :type on_session_ended: `Callable[[], Any]` or `None`
+
+    :param api_key: API-ключ Playerok (`plk_...`, выпускается на playerok.com/api-keys). С ним куки и юзер-агент не нужны, _опционально_.
+        \n Если переданы и ключ, и куки, работает ключ. `on_session_ended` вызывается, когда ключ истёк или его отозвали.
+    :type api_key: `str` or `None`
     """
 
     def listen(self, new_messages: bool = True, new_reviews: bool = True) -> AsyncIterator[BaseEvent]:

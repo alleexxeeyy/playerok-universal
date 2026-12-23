@@ -793,6 +793,22 @@ async def callback_request_withdrawal(callback: CallbackQuery, state: FSMContext
         release(("withdrawal",))
 
 
+@router.callback_query(F.data == "clean_api_key")
+async def callback_clean_api_key(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(None)
+    
+    with sett.edit("config") as config:
+        config["playerok"]["api"]["api_key"] = ""
+    
+    await throw_float_message(
+        state=state,
+        message=callback.message,
+        text=templ.auth_float_text("✅ <b>API-ключ</b> убран, бот будет входить по Cookie-данным" + templ.RESTART_NOTE),
+        reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="auth").pack()),
+        callback=callback
+    )
+
+
 @router.callback_query(F.data == "clean_pl_proxy")
 async def callback_clean_pl_proxy(callback: CallbackQuery, state: FSMContext):
     await state.set_state(None)

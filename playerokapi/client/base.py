@@ -10,7 +10,7 @@ from typing import Any, Callable, TypeVar
 from pydantic import TypeAdapter
 
 from .. import _gql
-from .._http import RequestGate, Transport, parse_cookies
+from .._http import RequestGate, Transport, clean_api_key, parse_cookies
 from ..errors import HTTPError, PlayerokError, UnauthorizedError
 from ..models import AccountProfile
 
@@ -111,6 +111,10 @@ class BaseClient:
 
     :param on_session_ended: Функция (обычная или async), которую клиент вызывает, когда Playerok отказал в продлении сессии (например, из аккаунта вышли в браузере), _опционально_.
     :type on_session_ended: `Callable[[], Any]` or `None`
+
+    :param api_key: API-ключ Playerok (`plk_...`, выпускается на playerok.com/api-keys). С ним куки и юзер-агент не нужны, _опционально_.
+        \n Если переданы и ключ, и куки, работает ключ. `on_session_ended` вызывается, когда ключ истёк или его отозвали.
+    :type api_key: `str` or `None`
     """
 
     def __init__(
@@ -123,14 +127,16 @@ class BaseClient:
         max_concurrent_requests: int = 1,
         request_gate: RequestGate | None = None,
         on_cookies_update: Callable[[dict[str, str]], Any] | None = None,
-        on_session_ended: Callable[[], Any] | None = None
+        on_session_ended: Callable[[], Any] | None = None,
+        api_key: str | None = None
     ):
+        api_key = clean_api_key(api_key)
         jar = {k: v for k, v in parse_cookies(cookies).items() if v} if cookies else {}
         if token and not jar.get("token"):
             jar["token"] = token
         # при входе по новой схеме Playerok хватит и refresh: access клиент получит сам
-        if not any(jar.get(name) for name in ("token", "refresh", "access")):
-            raise TypeError("Нужен token: передайте его параметром token или в cookies (подойдут и куки access/refresh)")
+        if not api_key and not any(jar.get(name) for name in ("token", "refresh", "access")):
+            raise TypeError("Нужен api_key (или token: параметром token либо в cookies, подойдут и куки access/refresh)")
 
         self._transport = Transport(
             cookies=jar,
@@ -140,7 +146,8 @@ class BaseClient:
             max_concurrent_requests=request_gate.max_concurrent_requests if request_gate else max_concurrent_requests,
             request_gate=request_gate,
             on_cookies_update=on_cookies_update,
-            on_session_ended=on_session_ended
+            on_session_ended=on_session_ended,
+            api_key=api_key
         )
         self._refresh_lock: asyncio.Lock | None = None
 
@@ -166,6 +173,11 @@ class BaseClient:
     def cookies(self) -> dict[str, str]:
         """ Куки-данные аккаунта. """
         return self._transport.cookies
+
+    @property
+    def api_key(self) -> str | None:
+        """ API-ключ аккаунта (`None` при входе по кукам). """
+        return self._transport.api_key
 
     def update_cookies(self, cookies: str | dict[str, str]) -> bool:
         """

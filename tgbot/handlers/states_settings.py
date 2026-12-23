@@ -40,6 +40,10 @@ from core.utils import restart
 from core.bootreport import set_marker
 from utils import (
     check_cookies,
+    cookies_closed,
+    cookies_refused_text,
+    parse_api_key,
+    diagnose_playerok,
     is_user_agent_valid,
     is_proxy_valid,
     is_proxy_working,
@@ -50,6 +54,92 @@ from utils import (
 logger = getLogger("universal.telegram")
 
 router = Router()
+
+
+async def _read_api_key(message: types.Message) -> str:
+    try:
+        api_key = parse_api_key(" ".join(await extract_lines(message)))
+    finally:
+        try: # ключ — это доступ к аккаунту, в истории чата ему не место
+            await message.delete()
+        except Exception:
+            pass
+    if not api_key:
+        raise Exception("❌ Это не похоже на API-ключ Playerok — он начинается с plk_, скопируйте его целиком")
+    return api_key
+
+
+async def _save_api_key(message: types.Message, state: FSMContext) -> bool:
+    api_key = await _read_api_key(message)
+    waiting = await state.get_state()
+    await throw_float_message(state=state, message=message, text=templ.auth_float_text("⏳ Проверяю API-ключ..."))
+    # с нерабочим ключом бот после перезапуска остановится, поэтому такой не сохраняем
+    problem = await asyncio.to_thread(diagnose_playerok, api_key)
+    if await state.get_state() != waiting: # пока проверяли, ввод отменили
+        return False
+    if problem:
+        raise Exception(f"❌ Ключ не сохранён. {problem['text']}")
+
+    await state.set_state(None)
+    with sett.edit("config") as config:
+        config["playerok"]["api"]["api_key"] = api_key
+    return True
+
+
+@router.message(states.SettingsStates.waiting_for_api_key)
+async def handler_waiting_for_api_key(message: types.Message, state: FSMContext):
+    if (message.text or "").startswith("/"): # команда — не ввод ключа
+        await state.set_state(None)
+        raise SkipHandler()
+
+    try:
+        if not await _save_api_key(message, state):
+            return
+        await throw_float_message(
+            state=state,
+            message=message,
+            text=templ.auth_float_text("🔑 <b>API-ключ</b> проверен и сохранён" + templ.RESTART_NOTE),
+            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="auth").pack())
+        )
+    except Exception as e:
+        await throw_float_message(
+            state=state,
+            message=message,
+            text=templ.auth_float_text(f"{e}\n\nМожно прислать ключ ещё раз"),
+            reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
+        )
+
+
+@router.message(states.SettingsStates.waiting_for_session_api_key)
+async def handler_waiting_for_session_api_key(message: types.Message, state: FSMContext):
+    if (message.text or "").startswith("/"):
+        await state.set_state(None)
+        raise SkipHandler()
+
+    try:
+        if not await _save_api_key(message, state):
+            return
+    except Exception as e:
+        return await throw_float_message(
+            state=state,
+            message=message,
+            text=templ.setup_api_key_text(error=e),
+            reply_markup=templ.session_cookies_kb()
+        )
+
+    await _restart_with_login(message, state, "API-ключ сохранён")
+
+
+async def _restart_with_login(message: types.Message, state: FSMContext, text: str):
+    # старый вход уже не работает, запущенный бот новый сам не подхватит — перезапускаем
+    mess = await throw_float_message(
+        state=state,
+        message=message,
+        text=f"🔄️ <b>{text}</b>, перезагружаю бота...",
+        reply_markup=templ.destroy_kb()
+    )
+    set_marker("restart", message.chat.id, mess.message_id if mess else None)
+    restart(from_tg=True)
 
 
 @router.message(states.SettingsStates.waiting_for_cookies, F.text)
@@ -63,12 +153,14 @@ async def handler_waiting_for_cookies(message: types.Message, state: FSMContext)
 
         with sett.edit("config") as config:
             config["playerok"]["api"]["cookies"] = str_cookies
+            by_key = bool(config["playerok"]["api"]["api_key"])
 
+        note = "\n\n🔑 Бот работает по API-ключу — куки понадобятся, только если его убрать" if by_key else templ.RESTART_NOTE
         await throw_float_message(
             state=state,
             message=message,
-            text=templ.auth_float_text("🍪 <b>Cookie-данные</b> успешно изменены" + templ.RESTART_NOTE),
-            reply_markup=templ.restart_offer_kb(calls.MenuNavigation(to="auth").pack())
+            text=templ.auth_float_text("🍪 <b>Cookie-данные</b> успешно изменены" + note),
+            reply_markup=(templ.back_kb if by_key else templ.restart_offer_kb)(calls.MenuNavigation(to="auth").pack())
         )
     except Exception as e:
         await throw_float_message(
@@ -100,6 +192,14 @@ async def handler_waiting_for_session_cookies(message: types.Message, state: FSM
         except Exception:
             pass
 
+    if cookies_closed(): # ввод открыли до отключения кук — ключ ими не затираем
+        await state.set_state(None)
+        return await throw_float_message(
+            state=state,
+            message=message,
+            text=templ.auth_float_text(cookies_refused_text()),
+            reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack())
+        )
     if not check_cookies(str_cookies):
         return await throw_float_message(
             state=state,
@@ -110,17 +210,8 @@ async def handler_waiting_for_session_cookies(message: types.Message, state: FSM
 
     await state.set_state(None)
     with sett.edit("config") as config:
-        config["playerok"]["api"]["cookies"] = str_cookies
-
-    # сессия уже мёртвая, запущенный бот новые куки сам не подхватит — перезапускаем
-    mess = await throw_float_message(
-        state=state,
-        message=message,
-        text="🔄️ <b>Cookie-данные сохранены</b>, перезагружаю бота...",
-        reply_markup=templ.destroy_kb()
-    )
-    set_marker("restart", message.chat.id, mess.message_id if mess else None)
-    restart(from_tg=True)
+        config["playerok"]["api"].update(cookies=str_cookies, api_key="") # с ключом бот на куки не смотрит
+    await _restart_with_login(message, state, "Cookie-данные сохранены")
 
 
 @router.message(states.SettingsStates.waiting_for_user_agent, F.text)

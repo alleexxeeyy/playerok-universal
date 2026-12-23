@@ -27,7 +27,7 @@ from .misc import (
     PERSISTED_QUERIES, 
     QUERIES
 )
-from ._http import _is_not_sent
+from ._http import KEY_GRAPHQL_URL, _is_not_sent, clean_api_key, server_clock_offset
 
 
 logger = getLogger("playerokapi")
@@ -122,6 +122,10 @@ class Account:
 
     :param on_session_ended: Функция, которую API вызывает, когда Playerok отказал в продлении сессии (например, из аккаунта вышли в браузере), _опционально_.
     :type on_session_ended: `Callable[[], None]` or `None`
+
+    :param api_key: API-ключ Playerok (`plk_...`, выпускается на playerok.com/api-keys). С ним куки и юзер-агент не нужны, _опционально_.
+                \n Если переданы и ключ, и куки, работает ключ. `on_session_ended` вызывается, когда ключ истёк или его отозвали.
+    :type api_key: `str` or `None`
     """
     def __new__(cls, *args, **kwargs) -> Account:
         if not hasattr(cls, "instance"):
@@ -138,10 +142,18 @@ class Account:
         requests_timeout: int = 15,
         on_cookies_update: Callable[[dict[str, str]], None] | None = None,
         on_session_ended: Callable[[], None] | None = None,
+        api_key: str | None = None,
         **kwargs
     ):
-        if not any((token, cookies)):
-            raise TypeError("Должен быть указать один из обязательных аргументов: token или cookies")
+        api_key = clean_api_key(api_key)
+        if not any((token, cookies, api_key)):
+            raise TypeError("Должен быть указан один из обязательных аргументов: api_key, token или cookies")
+
+        if getattr(self, "api_key", None) != api_key or not hasattr(self, "_key_notified_until"):
+            self._key_rejected = False
+            self._key_notified_until = 0.0
+        self.api_key = api_key
+        """API-ключ Playerok."""
 
         self.token = token
         """Токен сессии аккаунта."""
@@ -162,7 +174,7 @@ class Account:
             self.cookies = {
                 "token": self.token,
                 "__ddg5_": self.ddg5
-            }
+            } if self.token else {}
 
         self.user_agent = user_agent or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
         """Юзер-агент браузера."""
@@ -240,6 +252,9 @@ class Account:
         self._tmp_cert_path = os.path.join(tempfile.gettempdir(), "cacert.pem")
         shutil.copyfile(self._cert_path, self._tmp_cert_path)
 
+        self.clock_offset = getattr(self, "clock_offset", 0.0)
+        """На сколько секунд часы Playerok впереди часов ПК."""
+
         self.__tls_requests = None
         self.__curl_session = None
         if not hasattr(self, "_Account__request_lock"): # поток, который сейчас шлёт запрос, держит именно этот лок
@@ -277,6 +292,8 @@ class Account:
 
     def _absorb_cookies(self, resp) -> bool:
         # колбэк здесь не зовём: вызывающий сделает это сам через _notify_cookies_update, когда отпустит _auth_lock
+        if self.api_key:
+            return False
         new = _auth_set_cookies(resp)
         if not new:
             return False
@@ -365,6 +382,9 @@ class Account:
         :rtype: `str`
         """
 
+        if self.api_key:
+            return "not-applicable"
+
         with self._auth_lock:
             if generation is not None and generation != self._auth_generation:
                 return "refreshed"
@@ -417,10 +437,27 @@ class Account:
             return status
 
         logger.debug(f"Playerok не продлил сессию: {status}")
-        if status == "session-ended" and self.on_session_ended:
-            try: self.on_session_ended()
-            except Exception: logger.debug(f"Ошибка в on_session_ended: {traceback.format_exc()}")
+        if status == "session-ended":
+            self._notify_session_ended()
         return status
+
+    def _notify_session_ended(self):
+        if not self.on_session_ended:
+            return
+        try: self.on_session_ended()
+        except Exception: logger.debug(f"Ошибка в on_session_ended: {traceback.format_exc()}")
+
+    @staticmethod
+    def _to_full_query(payload: dict) -> dict:
+        # с API-ключом Playerok ждёт текст запроса, а методы ниже шлют его хеш
+        if not isinstance(payload, dict) or "query" in payload or payload.get("operationName") not in QUERIES:
+            return payload
+        variables = payload.get("variables")
+        return {
+            "operationName": payload["operationName"],
+            "query": QUERIES[payload["operationName"]],
+            "variables": json.loads(variables) if isinstance(variables, str) else variables or {}
+        }
 
     def ensure_fresh_access(self) -> bool:
         """
@@ -431,7 +468,7 @@ class Account:
         :rtype: `bool`
         """
 
-        if not self.cookies.get("refresh") or time.time() < self._refresh_blocked_until:
+        if self.api_key or not self.cookies.get("refresh") or time.time() < self._refresh_blocked_until:
             return False
         expires_at = self._access_expires_at
         if expires_at is not None and expires_at - time.time() > REFRESH_AHEAD:
@@ -505,10 +542,30 @@ class Account:
             "x-timezone-offset": "-240",
             "x-apollo-operation-name": x_gql_op
         }
+        # ключ уходит только на API Playerok, на остальные адреса запросы идут как раньше
+        with_key = bool(self.api_key) and url.rstrip("/") == f"{self.base_url}/graphql"
+        if with_key:
+            url = KEY_GRAPHQL_URL
+            _headers = {
+                "accept-language": _headers["accept-language"],
+                "apollo-require-preflight": "true",
+                "authorization": f"Bearer {self.api_key}",
+                "content-type": "application/json",
+                "user-agent": self.user_agent,
+                "x-apollo-operation-name": x_gql_op
+            }
+            if files:
+                del _headers["content-type"]
         headers = {k: v for k, v in _headers.items() if k not in headers.keys()}
+        if not headers.get("cookie"):
+            headers.pop("cookie", None)
 
         # viewer — чтение, а пометить чат прочитанным дважды безвредно: их повторяем и после таймаута
         idempotent = method == "get" or (isinstance(payload, dict) and payload.get("operationName") in ("viewer", "markChatAsRead"))
+        if with_key and method == "get":
+            full = self._to_full_query(payload)
+            if full is not payload:
+                method, payload = "post", full
 
         def make_req():
             err = ""
@@ -564,6 +621,9 @@ class Account:
             with self.__request_lock:
                 r = make_req()
                 self._drop_jar_auth_cookies()
+                offset = server_clock_offset(r)
+                if offset is not None:
+                    self.clock_offset = offset
             if any(sig in r.text for sig in sigs):
                 raise BotCheckDetectedException()
             if self._absorb_cookies(r):
@@ -575,6 +635,24 @@ class Account:
             return r, data
 
         resp, json = send()
+
+        if with_key:
+            # файл, переданный потоком, уже прочитан — второй раз ушёл бы пустым
+            can_repeat = not files or all(isinstance(f, tuple) and isinstance(f[1], bytes) for f in files.values())
+            if resp.status_code == 401 and can_repeat and not self._key_rejected:
+                # с 401 запрос не выполнялся, повторить можно любой: прежде чем решить, что ключ отозван, переспрашиваем
+                time.sleep(1)
+                resp, json = send()
+            self._key_rejected = resp.status_code == 401
+            if self._key_rejected:
+                with self._auth_lock:
+                    notify = time.time() >= self._key_notified_until
+                    if notify:
+                        self._key_notified_until = time.time() + SESSION_ENDED_BLOCK
+                if notify:
+                    logger.debug("Playerok не принял API-ключ")
+                    self._notify_session_ended()
+                raise UnauthorizedError()
 
         # access истёк или Playerok отозвал токен — продлеваем сессию и повторяем запрос
         # (файлы повторно не шлём: их потоки уже прочитаны — но сессию продлеваем для следующих запросов)
@@ -1373,7 +1451,8 @@ class Account:
         else:
             filename = os.path.basename(image)
             content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-            return filename, open(image, "rb"), content_type
+            with open(image, "rb") as f:
+                return filename, f.read(), content_type
 
     def download_file(self, url: str) -> bytes:
         """
@@ -1653,7 +1732,7 @@ class Account:
         
         for i, att in enumerate(add_attachments or [], start=1):
             filename, file_obj, content_type = self._resolve_image_file(att)
-            map[str(i)] = [f"variables.attachments.{i-1}"]
+            map[str(i)] = [f"variables.addedAttachments.{i-1}"]
             files[str(i)] = (filename, file_obj, content_type)
         
         payload = {

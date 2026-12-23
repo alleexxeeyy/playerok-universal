@@ -321,7 +321,7 @@ def known_secrets() -> list[str]:
     # секреты самого бота: в ошибке они могут оказаться целиком (URL с токеном, прокси с паролем)
     try:
         config = sett.get("config")
-        secrets = [config["telegram"]["api"]["token"]]
+        secrets = [config["telegram"]["api"]["token"], config["playerok"]["api"]["api_key"]]
         secrets += _proxy_secrets(config["telegram"]["api"]["proxy"]) + _proxy_secrets(config["playerok"]["api"]["proxy"])
         for part in (config["playerok"]["api"]["cookies"] or "").split(";"):
             name, _, value = part.strip().partition("=")

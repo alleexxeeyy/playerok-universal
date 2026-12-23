@@ -2,7 +2,7 @@ import json
 import uuid
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from logging import getLogger
 from typing import Generator
 from threading import Thread, Lock, RLock
@@ -23,6 +23,7 @@ from ..parser import (
     chat, 
     chat_message
 )
+from .._http import KEY_WS_URL, WS_URL
 from ..misc import QUERIES
 from .events import *
 
@@ -66,12 +67,12 @@ class EventListener:
         self.ws_ping_interval = 30
         self.ws_connect_timeout = 15
         self.catch_up_max_age = 600
+        self.messages_poll_interval = 5
         self._started_at = time.time()
         self._ws_last_recv = 0
         self._ws_lost_at = None
         self._ws_alarm = False
         self._ws_gen = 0
-        self._clock_offset = 0.0 # серверное время − локальное, по свежим сообщениям из WS
         self._claimed_ids = OrderedDict()
 
     def _parse_iso(self, iso_dt: str):
@@ -250,7 +251,7 @@ class EventListener:
         with self._send_lock:
             self.ws.send(json.dumps({
                 "type": "connection_init",
-                "payload": {
+                "payload": {"Authorization": f"Bearer {self.account.api_key}"} if self.account.api_key else {
                     "x-gql-op": "ws-subscription",
                     "x-gql-path": "/chats/[id]",
                     "x-timezone-offset": -180
@@ -369,8 +370,15 @@ class EventListener:
         events.extend(self._parse_message_events(message, chat))
         return events
 
+    @property
+    def _clock_offset(self) -> float: # серверное время − локальное
+        return getattr(self.account, "clock_offset", 0.0)
+
+    def _server_now(self) -> datetime:
+        return datetime.now(timezone.utc) + timedelta(seconds=self._clock_offset)
+
     def _process_chats_last_messages(self, chats):
-        now = datetime.now(timezone.utc)
+        now = self._server_now()
 
         with self._state_lock:
             for chat in chats:
@@ -487,7 +495,8 @@ class EventListener:
                         self._subscribe_chat_message_created(_chat.id)
                         
                         events = [ChatInitializedEvent(_chat)]
-                        events.extend(self._proccess_new_chat_message(_chat, _message))
+                        if self._claim_msg(_message, _chat.id): # его уже мог выдать опрос
+                            events.extend(self._proccess_new_chat_message(_chat, _message))
                         for event in events:
                             # yield event
                             self.q.put(event)
@@ -503,9 +512,6 @@ class EventListener:
                     # одно сообщение могут прислать дважды (двойная подписка) или его уже выпустил догон
                     if not self._claim_msg(_message, _chat.id):
                         return
-                    ts = self._msg_timestamp(_message)
-                    if ts:
-                        self._clock_offset = ts - time.time()
 
                     events = self._proccess_new_chat_message(_chat, _message)
                     for event in events:
@@ -583,13 +589,15 @@ class EventListener:
             try:
                 # куки берём заново на каждое подключение: Playerok продлевает сессию и меняет токены
                 self.account.ensure_fresh_access()
-                headers["cookie"] = "; ".join([f"{k}={v}" for k, v in self.account.cookies.items()])
+                headers.pop("cookie", None)
+                if not self.account.api_key:
+                    headers["cookie"] = "; ".join([f"{k}={v}" for k, v in self.account.cookies.items()])
 
                 self.ws = websocket.WebSocket(
                     sslopt={"ca_certs": self.account._tmp_cert_path}
                 )
                 self.ws.connect(
-                    url="wss://ws.playerok.com/graphql",
+                    url=KEY_WS_URL if self.account.api_key else WS_URL,
                     header=[f"{k}: {v}" for k, v in headers.items()],
                     subprotocols=["graphql-transport-ws"],
                     http_proxy_host=proxy_host,
@@ -663,6 +671,110 @@ class EventListener:
 
             return False
     
+    def listen_polled_messages(self):
+        # по API-ключу WebSocket подключается, но события может не присылать — сообщения добираем опросом чатов.
+        # новое ищем по последнему виденному сообщению чата
+        polled = {} # чат: (последнее сообщение, с какого времени смотреть, сколько раз перепроверить)
+        newest, failed, ready = 0, False, False
+
+        def start_from(chats, since=float("inf")):
+            for chat_ in chats:
+                if chat_.last_message:
+                    ts = self._msg_timestamp(chat_.last_message)
+                    polled[chat_.id] = (chat_.last_message.id, ts, 0) if ts < since else (None, since, 0)
+
+        def is_polled(chat_):
+            known_id, _, rechecks = polled.get(chat_.id, (None, 0, 0))
+            return bool(known_id and chat_.last_message and known_id == chat_.last_message.id and not rechecks)
+
+        try:
+            chats = self.account.get_chats(count=24).chats
+            start_from(chats)
+            newest = max([self._msg_timestamp(chat_.last_message) for chat_ in chats if chat_.last_message], default=0)
+            ready = True
+        except Exception:
+            logger.debug(f"Не удалось получить чаты для опроса сообщений: {traceback.format_exc()}")
+        polled_at = time.time()
+
+        while True:
+            time.sleep(self.messages_poll_interval)
+            try:
+                gap = time.time() - polled_at
+                full = gap > 60 or failed or not ready
+                chats = self.account.get_chats(count=24 if full else 12).chats
+                if not full and len(chats) == 12 and not any(is_polled(chat_) for chat_ in chats):
+                    chats = self.account.get_chats(count=24).chats # новое во всех чатах — оно может быть и ниже
+                if not ready: # чаты при запуске не загрузились — выдаём только то, что пришло после него
+                    start_from(chats, self._started_at + self._clock_offset)
+                    ready = True
+                polled_at, failed = time.time(), False
+                new_chat_since = newest - 30 if newest else 0
+                # после долгого простоя старое не выдаём
+                oldest = polled_at + self._clock_offset - self.catch_up_max_age if gap > self.catch_up_max_age else 0
+
+                for chat_ in chats:
+                    last = chat_.last_message
+                    if not last:
+                        continue
+                    last_ts = self._msg_timestamp(last)
+                    known_id, known_since, rechecks = polled.setdefault(chat_.id, (None, new_chat_since, 0))
+                    is_new = last.id != known_id
+                    if not is_new and not rechecks:
+                        continue
+                    since = max(known_since, oldest)
+                    # соседние сообщения могут появиться в истории позже последнего — доберём их на двух следующих опросах
+                    rechecks = 2 if is_new else rechecks - 1
+                    if last_ts >= since:
+                        try:
+                            messages = self._get_history(chat_.id, last.id)
+                        except Exception:
+                            logger.debug(f"Не удалось получить новые сообщения чата {chat_.id}: {traceback.format_exc()}")
+                            failed = True # этот чат проверим ещё раз
+                            continue
+                        if not rechecks and last.id not in [message.id for message in messages]:
+                            messages.insert(0, last) # в истории так и не появилось — берём из списка чатов
+                        self._emit_polled(chat_, [message for message in messages if self._msg_timestamp(message) > since])
+                    polled[chat_.id] = (last.id, since if rechecks else max(since, last_ts), rechecks)
+                    newest = max(newest, last_ts)
+            except Exception:
+                logger.debug(f"Ошибка проверки новых сообщений: {traceback.format_exc()}")
+        yield # генератор, как и остальные слушатели: события уходят в очередь из _emit_message
+
+    def _get_history(self, chat_id, last_id) -> list[ChatMessage]:
+        # история чата отстаёт от списка чатов на пару секунд
+        messages = []
+        for attempt in range(3):
+            if attempt:
+                time.sleep(1)
+            messages = list(self.account.get_chat_messages(chat_id, count=24).messages)
+            if last_id in [message.id for message in messages]:
+                break
+        return messages
+
+    def _emit_polled(self, chat, messages):
+        with self._state_lock:
+            is_new_chat = chat.id not in [chat_.id for chat_ in self.chats]
+            if is_new_chat:
+                self.chats.append(chat)
+        if is_new_chat:
+            self.q.put(ChatInitializedEvent(chat))
+        for message in sorted(reversed(messages), key=self._msg_timestamp): # история идёт от новых к старым
+            if not self._claim_msg(message, chat.id):
+                continue
+            if message.user and message.user.id == self.account.id and not (message.text or "").startswith("{{"):
+                continue
+            if (message.text or "").startswith("{{"): # сделку для события ждём до 20 секунд — остальные сообщения не держим
+                Thread(target=self._emit_message, args=(chat, message), daemon=True).start()
+            else:
+                self._emit_message(chat, message)
+
+    def _emit_message(self, chat, message):
+        try:
+            for event in self._proccess_new_chat_message(chat, message):
+                self.q.put(event)
+        except Exception:
+            logger.debug(f"Ошибка обработки сообщения {message.id}: {traceback.format_exc()}")
+
     def listen_new_reviews(self):
         while True:
             for deal_id in list(self.review_check_deals):
@@ -704,7 +816,7 @@ class EventListener:
                     self._wait_for_check_new_chats()
 
                 possible_chats = []
-                now = datetime.now(timezone.utc)
+                now = self._server_now()
 
                 for _ in range(3):
                     try:
@@ -856,6 +968,8 @@ class EventListener:
             Thread(target=run, args=(self.listen_new_messages,), daemon=True).start()
             Thread(target=run, args=(self.listen_new_deals,), daemon=True).start()
             #Thread(target=run, args=(self.listen_deal_statuses,), daemon=True).start()
+            if self.account.api_key:
+                Thread(target=run, args=(self.listen_polled_messages,), daemon=True).start()
         
         if get_new_review_events:
             Thread(target=run, args=(self.listen_new_reviews,), daemon=True).start()

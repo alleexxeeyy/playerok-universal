@@ -1,21 +1,20 @@
 import math
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import Game, GameCategory
-from playerokapi.enums import ItemStatuses
+from playerokapi.models import Game, GameCategory, ItemStatus
 
 from .. import callback_datas as calls
 
 
 def items_filter_kb(filter, last_page=0):
-    st1 = "・" if ItemStatuses.PENDING_APPROVAL in filter["statuses"] else ""
-    st2 = "・" if ItemStatuses.PENDING_MODERATION in filter["statuses"] else ""
-    st3 = "・" if ItemStatuses.APPROVED in filter["statuses"] else ""
-    st4 = "・" if ItemStatuses.DECLINED in filter["statuses"] else ""
-    st5 = "・" if ItemStatuses.BLOCKED in filter["statuses"] else ""
-    st6 = "・" if ItemStatuses.EXPIRED in filter["statuses"] else ""
-    st7 = "・" if ItemStatuses.SOLD in filter["statuses"] else ""
-    st8 = "・" if ItemStatuses.DRAFT in filter["statuses"] else ""
+    st1 = "・" if ItemStatus.PENDING_APPROVAL in filter["statuses"] else ""
+    st2 = "・" if ItemStatus.PENDING_MODERATION in filter["statuses"] else ""
+    st3 = "・" if ItemStatus.APPROVED in filter["statuses"] else ""
+    st4 = "・" if ItemStatus.DECLINED in filter["statuses"] else ""
+    st5 = "・" if ItemStatus.BLOCKED in filter["statuses"] else ""
+    st6 = "・" if ItemStatus.EXPIRED in filter["statuses"] else ""
+    st7 = "・" if ItemStatus.SOLD in filter["statuses"] else ""
+    st8 = "・" if ItemStatus.DRAFT in filter["statuses"] else ""
     st9 = "・" if filter["statuses"] == [] else ""
 
     game = filter["game_name"] if filter["game_name"] else "🎮 Выбрать"

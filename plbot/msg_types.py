@@ -2,39 +2,47 @@ from dataclasses import dataclass
 import pytz
 from datetime import datetime
 
-from playerokapi.enums import (
-    ChatTypes,
-    ChatStatuses,
-    ItemDealStatuses,
-    UserTypes
-)
-from playerokapi.types import (
-    AccountProfile, 
-    UserProfile, 
-    Item, 
-    ItemDeal, 
-    ChatMessage,
-    Chat
-)
 
-
+# объекты приходят и из PlayerokAPI 2.0 (ядро), и из 1.x (старые плагины передают свои события) — сверяем по именам
 ROLE_NAMES = {
-    UserTypes.USER: "Пользователь",
-    UserTypes.MODERATOR: "Модератор",
-    UserTypes.BOT: "Бот",
-    UserTypes.CHECKER: "Проверяющий",
-    UserTypes.POSTMODERATOR: "Постмодератор",
-    UserTypes.SECURITY: "Служба безопасности"
+    "USER": "Пользователь",
+    "MODERATOR": "Модератор",
+    "BOT": "Бот",
+    "CHECKER": "Проверяющий",
+    "POSTMODERATOR": "Постмодератор",
+    "SECURITY": "Служба безопасности"
 }
+DEAL_STATUSES = {
+    "PAID": "Оплачено",
+    "PENDING": "В ожидании",
+    "SENT": "Товар отправлен",
+    "CONFIRMED": "Выполнено",
+    "CONFIRMED_AUTOMATICALLY": "Подтверждено автоматически",
+    "ROLLED_BACK": "Возврат"
+}
+CHAT_TYPES = {"PM": "Приватный", "NOTIFICATIONS": "Уведомления", "SUPPORT": "Поддержка"}
+CHAT_STATUSES = {"NEW": "Новый", "FINISHED": "Активный"}
 
 
-def _created_at(iso_dt: str | None) -> str:
-    if not iso_dt:
+def _name(value) -> str | None:
+    return getattr(value, "name", value) if value is not None else None
+
+
+def _created_at(value) -> str:
+    if not value:
         return "-"
-    if iso_dt.endswith("Z"):
-        iso_dt = iso_dt[:-1] + "+00:00"
-    dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-    return dt.strftime("%d.%m %H:%M:%S")
+    if not isinstance(value, datetime):
+        value = str(value)
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        value = datetime.fromisoformat(value)
+    return value.astimezone(pytz.timezone("Europe/Moscow")).strftime("%d.%m %H:%M:%S")
+
+
+def _other_user(chat):
+    from plbot.playerokbot import get_playerok_bot as plbot
+    me = plbot().account_id
+    return next((u for u in chat.users or [] if u.id != me), None)
 
 
 @dataclass
@@ -49,22 +57,19 @@ class MsgAccount:
     created_at: str
 
 
-def msg_account(data: AccountProfile) -> MsgAccount:
+def msg_account(data) -> MsgAccount:
     if not data:
         return None
-    
-    role = ROLE_NAMES.get(data.role, "-")
-    cr_at = _created_at(data.created_at)
 
     return MsgAccount(
         id=data.id or "-",
         username=data.username or "-",
         email=data.email or "-",
-        role=role,
+        role=ROLE_NAMES.get(_name(data.role), "-"),
         avatar_url=data.avatar_url or "-",
         rating=data.rating or "-",
         reviews_count=data.reviews_count or "-",
-        created_at=cr_at
+        created_at=_created_at(data.created_at)
     )
 
 
@@ -81,36 +86,27 @@ class MsgUser:
     created_at: str
 
 
-def msg_user(data: UserProfile) -> MsgUser:
+def msg_user(data) -> MsgUser:
     if not data:
         return None
-    
-    role = ROLE_NAMES.get(data.role, "-")
-    cr_at = _created_at(data.created_at)
 
     return MsgUser(
         id=data.id or "-",
         username=data.username or "-",
-        role=role,
+        role=ROLE_NAMES.get(_name(data.role), "-"),
         avatar_url=data.avatar_url or "-",
         is_online="Онлайн" if data.is_online else "Оффлайн",
         is_blocked="Заблокирован" if data.is_blocked else "Свободен",
         rating=data.rating or "-",
         reviews_count=data.reviews_count or "-",
-        created_at=cr_at
+        created_at=_created_at(data.created_at)
     )
 
 
-def msg_user_from_chat(data: Chat) -> MsgUser:
+def msg_user_from_chat(data) -> MsgUser:
     if data is None:
         return
-    
-    from plbot.playerokbot import get_playerok_bot as plbot
-    user = next((
-        u for u in data.users if u.id != plbot().account.id
-    ), None)
-    
-    return msg_user(user)
+    return msg_user(_other_user(data))
 
 
 @dataclass
@@ -125,19 +121,21 @@ class MsgItem:
     category: str
 
 
-def msg_item(data: Item) -> MsgItem:
+def msg_item(data) -> MsgItem:
     if not data:
         return None
 
+    game = getattr(data, "game", None)
+    category = getattr(data, "category", None)
     return MsgItem(
         id=data.id or "-",
         slug=data.slug or "-",
         name=data.name or "-",
-        description=data.description or "-",
+        description=getattr(data, "description", None) or "-",
         price=data.price or "-",
         raw_price=data.raw_price or "-",
-        game=data.game.name if data.game and data.game.name else "-",
-        category=data.category.name if data.category and data.category.name else "-"
+        game=game.name if game and game.name else "-",
+        category=category.name if category and category.name else "-"
     )
 
 
@@ -151,51 +149,17 @@ class MsgDeal:
     completed_at: str
 
 
-def msg_deal(data: ItemDeal) -> MsgDeal:
+def msg_deal(data) -> MsgDeal:
     if not data:
         return None
-    
-    status = "-"
-    if data.status == ItemDealStatuses.PAID:
-        status = "Оплачено"
-    elif data.status == ItemDealStatuses.PENDING:
-        status = "В ожидании"
-    elif data.status == ItemDealStatuses.SENT:
-        status = "Товар отправлен"
-    elif data.status == ItemDealStatuses.CONFIRMED:
-        status = "Выполнено"
-    elif data.status == ItemDealStatuses.CONFIRMED_AUTOMATICALLY:
-        status = "Подтверждено автоматически"
-    elif data.status == ItemDealStatuses.ROLLED_BACK:
-        status = "Возврат"
-
-    cr_at = "-"
-    iso_dt = data.created_at
-    
-    if iso_dt:
-        if iso_dt.endswith("Z"):
-            iso_dt = iso_dt[:-1] + "+00:00"
-
-        dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-        cr_at = dt.strftime("%d.%m %H:%M:%S")
-
-    co_at = "-"
-    iso_dt = data.completed_at
-
-    if iso_dt:
-        if iso_dt.endswith("Z"):
-            iso_dt = iso_dt[:-1] + "+00:00"
-
-        dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-        co_at = dt.strftime("%d.%m %H:%M:%S")
 
     return MsgDeal(
         id=data.id or "-",
-        status=status,
+        status=DEAL_STATUSES.get(_name(data.status), "-"),
         user=msg_user(data.user) if data.user else "-",
         item=msg_item(data.item) if data.item else "-",
-        created_at=cr_at,
-        completed_at=co_at
+        created_at=_created_at(data.created_at),
+        completed_at=_created_at(data.completed_at)
     )
 
 
@@ -208,31 +172,15 @@ class MsgChat:
     last_message: str
 
 
-def msg_chat(data: Chat) -> MsgChat:
+def msg_chat(data) -> MsgChat:
     if not data:
         return None
-    
-    type = "-"
-    if data.type == ChatTypes.PM:
-        type = "Приватный"
-    elif data.type == ChatTypes.NOTIFICATIONS:
-        type = "Уведомления"
-    elif data.type == ChatTypes.SUPPORT:
-        type = "Поддержка"
 
-    status = "-"
-    if data.status == ChatStatuses.NEW:
-        status = "Новый"
-    elif data.status == ChatStatuses.FINISHED:
-        status = "Активный"
-
-    from plbot.playerokbot import get_playerok_bot as plbot
-    user = next((u for u in data.users if u.id != plbot().account.id), None)
-
+    user = _other_user(data)
     return MsgChat(
         id=data.id or "-",
-        type=type,
-        status=status,
+        type=CHAT_TYPES.get(_name(data.type), "-"),
+        status=CHAT_STATUSES.get(_name(data.status), "-"),
         user=msg_user(user) if user else "-",
         last_message=data.last_message.text if data.last_message and data.last_message.text else "-"
     )

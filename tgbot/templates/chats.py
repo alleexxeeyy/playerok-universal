@@ -4,8 +4,7 @@ import pytz
 from datetime import datetime, timedelta
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import Chat
-from playerokapi.enums import ChatTypes, ItemDealStatuses
+from playerokapi.models import Chat, ChatType, DealStatus
 
 from core.text import esc
 from .. import callback_datas as calls
@@ -14,13 +13,15 @@ from .. import callback_datas as calls
 def _get_chat_info(chat: Chat):
     from plbot.playerokbot import get_playerok_bot as plbot
     
-    if chat.type == ChatTypes.PM:
-        user = next((u for u in chat.users if u.id != plbot().account.id), None) if chat.users else None
-        username = f"👤 {user.username}"
-    elif chat.type == ChatTypes.NOTIFICATIONS:
+    if chat.type == ChatType.PM:
+        user = next((u for u in chat.users if u.id != plbot().account_id), None) if chat.users else None
+        username = f"👤 {user.username if user else '-'}"
+    elif chat.type == ChatType.NOTIFICATIONS:
         username = "🔔 Уведомления"
-    elif chat.type == ChatTypes.SUPPORT:
+    elif chat.type == ChatType.SUPPORT:
         username = "🛡️ Поддержка"
+    else:
+        username = "💬 Чат"
 
     unread = chat.unread_messages_counter or 0
     username = f"{username} 🔹{unread}" if unread > 0 else username
@@ -30,19 +31,19 @@ def _get_chat_info(chat: Chat):
 
     if msg:
         if msg.deal:
-            if msg.deal.status == ItemDealStatuses.PAID:
+            if msg.deal.status == DealStatus.PAID:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Сделка оплачена*</i></a>'
-            elif msg.deal.status == ItemDealStatuses.PENDING:
+            elif msg.deal.status == DealStatus.PENDING:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Товар в ожидании*</i></a>'
-            elif msg.deal.status == ItemDealStatuses.SENT:
+            elif msg.deal.status == DealStatus.SENT:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Продавец подтвердил сделку*</i></a>'
-            elif msg.deal.status == ItemDealStatuses.CONFIRMED:
+            elif msg.deal.status == DealStatus.CONFIRMED:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Покупатель подтвердил выполнение*</i></a>'
-            elif msg.deal.status == ItemDealStatuses.CONFIRMED_AUTOMATICALLY:
+            elif msg.deal.status == DealStatus.CONFIRMED_AUTOMATICALLY:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Выполнение подтверждение автоматически*</i></a>'
-            elif msg.deal.status == ItemDealStatuses.ROLLED_BACK:
+            elif msg.deal.status == DealStatus.ROLLED_BACK:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Оформлен возврат*</i></a>'
-            elif msg.deal.status == ItemDealStatuses.HAS_PROBLEM:
+            elif msg.deal.has_problem:
                 msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Покупатель сообщил о проблеме*</i></a>'
         elif msg.text:
             msg_text = msg.text.replace("\n", " ")
@@ -53,12 +54,8 @@ def _get_chat_info(chat: Chat):
         if msg.images:
             msg_text = f"<i>*Изображения ({len(msg.images)})*</i> " + msg_text
 
-        iso_dt = msg.created_at
-        if iso_dt.endswith("Z"):
-            iso_dt = iso_dt[:-1] + "+00:00"
-
         now = datetime.now().astimezone(pytz.timezone("Europe/Moscow"))
-        dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
+        dt = (msg.created_at or now).astimezone(pytz.timezone("Europe/Moscow"))
         strf = "%H:%M:%S" if now - dt <= timedelta(days=1) else "%d.%m %H:%M:%S"
         msg_date = dt.strftime(strf)
     else:

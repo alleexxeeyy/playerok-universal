@@ -1,55 +1,50 @@
 import textwrap
 import pytz
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from datetime import datetime, timedelta
 
-from playerokapi.types import MyItem, ItemPriorityStatus
-from playerokapi.enums import ItemStatuses, PriorityTypes
+from playerokapi.models import ItemPriorityStatus, ItemStatus, MyItem, PriorityType
 
 from core.text import esc
 from .. import callback_datas as calls
 
 
 def item_text(item: MyItem):
-    from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
-
     name = item.name
     desc = item.description
     image = item.attachments[0].url if item.attachments else None
     image_link = f' <a href="{esc(image)}">(Изображение)</a>' if image else ""
     price = f"{item.raw_price}₽ <s>{item.price}</s>" if item.raw_price and item.raw_price != item.price else f"{item.price}₽"
 
-    game = item.game.name
-    cat = item.category.name
+    game = item.game.name if item.game else "-"
+    cat = item.category.name if item.category else "-"
     
-    priority = "Бесплатный" if item.priority == PriorityTypes.DEFAULT else "Премиум"
+    priority = "Бесплатный" if item.priority == PriorityType.DEFAULT else "Премиум"
 
     status_sym, status_str = "❔", "Неизвестен"
     status = item.status
     if status:
-        if status == ItemStatuses.PENDING_APPROVAL:
+        if status == ItemStatus.PENDING_APPROVAL:
             status_sym = "🟡"
             status_str = "Ожидает принятия"
-        elif status == ItemStatuses.PENDING_MODERATION:
+        elif status == ItemStatus.PENDING_MODERATION:
             status_sym = "🔵"
             status_str = "На модерации"
-        elif status == ItemStatuses.APPROVED:
+        elif status == ItemStatus.APPROVED:
             status_sym = "🟢"
             status_str = "Активен"
-        elif status == ItemStatuses.DECLINED:
+        elif status == ItemStatus.DECLINED:
             status_sym = "🔴"
             status_str = "Отклонён"
-        elif status == ItemStatuses.BLOCKED:
+        elif status == ItemStatus.BLOCKED:
             status_sym = "⛔"
             status_str = "Заблокирован"
-        elif status == ItemStatuses.EXPIRED:
+        elif status == ItemStatus.EXPIRED:
             status_sym = "🟠"
             status_str = "Истёкший"
-        elif status == ItemStatuses.SOLD:
+        elif status == ItemStatus.SOLD:
             status_sym = "⚫"
             status_str = "Продан"
-        elif status == ItemStatuses.DRAFT:
+        elif status == ItemStatus.DRAFT:
             status_sym = "⚪"
             status_str = "Черновик"
 
@@ -59,12 +54,8 @@ def item_text(item: MyItem):
         for df in item.data_fields:
             data_str += f"\n・ <b>{esc(df.label)}:</b> {esc(df.value)}"
 
-    iso_dt = item.created_at
-    if iso_dt.endswith("Z"):
-        iso_dt = iso_dt[:-1] + "+00:00"
 
-    dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-    date = dt.strftime("%d.%m %H:%M:%S")
+    date = item.created_at.astimezone(pytz.timezone("Europe/Moscow")).strftime("%d.%m %H:%M:%S") if item.created_at else "-"
     
     txt = textwrap.dedent(f"""
         <b>📄🛍️ Страница товара</b>
@@ -87,18 +78,18 @@ def item_kb(item: MyItem, last_page=0):
         ]
     ]
     
-    if item.status == ItemStatuses.DRAFT:
+    if item.status == ItemStatus.DRAFT:
         rows[0].insert(0, InlineKeyboardButton(
             text="➕ Опубликовать", 
             callback_data="sel_item_pr_status"
         ))
-    elif item.status == ItemStatuses.SOLD:
+    elif item.status == ItemStatus.SOLD:
         rows[0].insert(0, InlineKeyboardButton(
             text="➕ Выставить повторно", 
             callback_data="sel_item_pr_status"
         ))
-    elif item.status == ItemStatuses.APPROVED:
-        if item.priority == PriorityTypes.DEFAULT:
+    elif item.status == ItemStatus.APPROVED:
+        if item.priority == PriorityType.DEFAULT:
             rows[0].insert(0, InlineKeyboardButton(
                 text="🚀 Повысить приоритет", 
                 callback_data="confirm_raise_item"

@@ -2,7 +2,7 @@ import math
 import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import SBPBankMember
+from playerokapi.models import SBPBankMember
 
 from .. import callback_datas as calls
 

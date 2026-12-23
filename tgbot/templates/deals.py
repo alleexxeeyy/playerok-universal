@@ -2,40 +2,40 @@ import math
 import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import ItemDeal
-from playerokapi.enums import ItemDealStatuses
+from playerokapi.models import Deal, DealStatus
 from utils import strip_html
 
 from core.text import esc
 from .. import callback_datas as calls
 
 
-def _get_deal_info(deal: ItemDeal):
+def _get_deal_info(deal: Deal):
     from plbot.playerokbot import get_playerok_bot as plbot
     
-    username = deal.user.username
-    username += " (Вы)" if deal.user.id == plbot().account.id else ""
+    user, item = deal.user, deal.item
+    username = user.username or "-" if user else "-"
+    username += " (Вы)" if user and user.id == plbot().account_id else ""
 
-    item_name = strip_html(deal.item.name)
+    item_name = strip_html(item.name or "-" if item else "-")
     item_name = item_name[:48] + ("..." if len(item_name) > 48 else "")
-    item_price = deal.item.price
+    item_price = item.price if item else "?"
 
     status_sym, status_str = "❔", "Неизвестен"
     status = deal.status
     if status:
-        if status == ItemDealStatuses.PAID:
+        if status == DealStatus.PAID:
             status_sym = "🟢"
             status_str = "Оплачен"
-        elif status == ItemDealStatuses.PENDING:
+        elif status == DealStatus.PENDING:
             status_sym = "🟡"
             status_str = "Ждёт отправки"
-        elif status == ItemDealStatuses.SENT:
+        elif status == DealStatus.SENT:
             status_sym = "🟣"
             status_str = "Продавец подтвердил"
-        elif status in (ItemDealStatuses.CONFIRMED, ItemDealStatuses.CONFIRMED_AUTOMATICALLY):
+        elif status in (DealStatus.CONFIRMED, DealStatus.CONFIRMED_AUTOMATICALLY):
             status_sym = "🔵"
             status_str = "Выполнен"
-        elif status == ItemDealStatuses.ROLLED_BACK:
+        elif status == DealStatus.ROLLED_BACK:
             status_sym = "🟠"
             status_str = "Возврат"
 
@@ -44,7 +44,7 @@ def _get_deal_info(deal: ItemDeal):
     return username, item_name, item_price, status_str, status_sym, has_problem
 
                     
-def deals_text(deals: list[ItemDeal], page=0):
+def deals_text(deals: list[Deal], page=0):
     items_per_page = 12
     
     total_pages = math.ceil(len(deals) / items_per_page)
@@ -75,7 +75,7 @@ def deals_text(deals: list[ItemDeal], page=0):
     return txt
 
 
-def deals_kb(deals: list[ItemDeal], page=0):
+def deals_kb(deals: list[Deal], page=0):
     rows = []
     items_per_page = 12
     items_per_row = 1
@@ -112,7 +112,7 @@ def deals_kb(deals: list[ItemDeal], page=0):
         rows.append(buttons_row)
 
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
+    acc = plbot().me
 
     rows.append([
         InlineKeyboardButton(text="✨ Фильтр", callback_data="deals_filter"),

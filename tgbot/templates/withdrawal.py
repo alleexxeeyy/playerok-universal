@@ -2,7 +2,7 @@ import textwrap
 from datetime import datetime
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import UserBankCard, SBPBankMember
+from playerokapi.models import SBPBankMember, UserBankCard
 from settings import Settings as sett
 from core.schedule import schedule, WITHDRAWAL
 
@@ -18,7 +18,7 @@ def withdrawal_text(card: UserBankCard = None, sbp_bank: SBPBankMember = None):
     
     if card: 
         card_name = f"{card.card_first_six}****{card.card_last_four}"
-        details = f"{card_name} ({card.card_type.name})"
+        details = f"{card_name} ({getattr(card.card_type, 'name', '?')})"
     elif sbp_bank:
         sbp_phone_number = config["playerok"]["auto_withdrawal"]["sbp_phone_number"]
         details = f"{sbp_phone_number} ({sbp_bank.name})"
@@ -62,7 +62,7 @@ def withdrawal_kb(card: UserBankCard = None, sbp_bank: SBPBankMember = None):
     
     if card: 
         card_name = f"{card.card_first_six}****{card.card_last_four}"
-        details = f"{card_name} ({card.card_type.name})"
+        details = f"{card_name} ({getattr(card.card_type, 'name', '?')})"
     elif sbp_bank:
         sbp_phone_number = config["playerok"]["auto_withdrawal"]["sbp_phone_number"]
         details = f"{sbp_phone_number} ({sbp_bank.name})"

@@ -11,7 +11,7 @@ from core.text import item_hash
 from .. import templates as templ
 from .. import callback_datas as calls
 from ..helpful import throw_float_message, notify
-from ..helpful import pl_call, pl_account
+from ..helpful import pl_call, pl_client
 
 
 router = Router()
@@ -174,11 +174,11 @@ async def callback_chat_page(callback: CallbackQuery, callback_data: calls.ChatP
         _chat = next((c for c in chats if c.id == chat_id), None)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = pl_account()
+        acc = pl_client()
         
         chat = await pl_call(acc.get_chat, chat_id)
         msg_lst = await pl_call(acc.get_chat_messages, chat.id, count=12)
-        msgs = [msg for msg in getattr(msg_lst, "messages", None) or [] if msg][::-1]
+        msgs = [msg for msg in msg_lst.items if msg][::-1]
         if msgs: # в пустом чате последнего сообщения нет
             chat.last_message = msgs[-1]
         if _chat:
@@ -218,7 +218,7 @@ async def callback_deal_page(callback: CallbackQuery, callback_data: calls.DealP
         _deal = next((c for c in deals if c.id == deal_id), None)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = pl_account()
+        acc = pl_client()
         
         deal = await pl_call(acc.get_deal, deal_id)
         if _deal:
@@ -258,9 +258,11 @@ async def callback_item_page(callback: CallbackQuery, callback_data: calls.ItemP
         _item = next((c for c in items if c.id == item_id), None)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = pl_account()
+        acc = pl_client()
         
         item = await pl_call(acc.get_item, item_id)
+        if item is None:
+            raise Exception("❌ Товар не найден — возможно, он уже удалён")
         if _item:
             items[items.index(_item)] = item
 
@@ -298,7 +300,7 @@ async def callback_transaction_page(callback: CallbackQuery, callback_data: call
         transes = data.get("transactions") or []
         trans = next((c for c in transes if c.id == trans_id), None)
         if trans is None: # открыли из уведомления — списка ещё нет или в нём нет этой транзакции
-            transes = (await pl_call(pl_account().get_transactions)).transactions or []
+            transes = (await pl_call(pl_client().get_transactions)).items
             trans = next((c for c in transes if c.id == trans_id), None)
         if trans is None:
             raise Exception("❌ Транзакция не найдена среди последних — откройте её из списка транзакций")
@@ -337,7 +339,7 @@ async def callback_review_page(callback: CallbackQuery, callback_data: calls.Rev
         reviews = data.get("reviews") or []
         review = next((c for c in reviews if c.id == review_id), None)
         if review is None:
-            reviews = (await pl_call(pl_account().get_my_reviews)).reviews or []
+            reviews = (await pl_call(pl_client().get_my_reviews)).items
             review = next((c for c in reviews if c.id == review_id), None)
         if review is None:
             raise Exception("❌ Отзыв не найден среди последних — откройте его из списка отзывов")

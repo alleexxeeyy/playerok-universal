@@ -1,15 +1,14 @@
 import math
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import Game, GameCategory
-from playerokapi.enums import ReviewStatuses
+from playerokapi.models import Game, GameCategory, ReviewStatus
 
 from .. import callback_datas as calls
 
 
 def reviews_filter_kb(filter, last_page=0):
-    st1 = "・" if filter["status"] == ReviewStatuses.APPROVED else ""
-    st2 = "・" if filter["status"] == ReviewStatuses.DELETED else ""
+    st1 = "・" if filter["status"] == ReviewStatus.APPROVED else ""
+    st2 = "・" if filter["status"] == ReviewStatus.DELETED else ""
     st3 = "・" if filter["status"] == None else ""
     
     cr = "❌" if filter["comment_required"] else "✅"

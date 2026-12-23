@@ -2,7 +2,7 @@ from aiogram import Router
 from aiogram.types import CallbackQuery
 from aiogram.fsm.context import FSMContext
 
-from playerokapi.enums import ItemDealStatuses
+from playerokapi.models import DealStatus
 from settings import Settings as sett
 
 from core.text import esc
@@ -11,7 +11,7 @@ from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
 from ..helpful import throw_float_message, notify
-from ..helpful import pl_call, pl_account, claim, release, notify
+from ..helpful import pl_call, pl_client, claim, release, notify
 
 from .navigation import *
 from .pagination import *
@@ -32,7 +32,7 @@ async def callback_fast_send_fast_reply(callback: CallbackQuery, callback_data: 
         fast_replies = sett.get("fast_replies")
         reply_text = fast_replies[index]
 
-        acc = pl_account()
+        acc = pl_client()
 
         await pl_call(acc.send_message, chat_id, reply_text)
         
@@ -63,7 +63,7 @@ async def callback_send_fast_reply(callback: CallbackQuery, callback_data: calls
         await state.set_state(None)
         data = await state.get_data()
 
-        acc = pl_account()
+        acc = pl_client()
 
         index = callback_data.index
         
@@ -95,15 +95,15 @@ async def callback_fast_change_deal_status(callback: CallbackQuery, callback_dat
         deal_id = callback_data.id
         status_str = callback_data.st
 
-        acc = pl_account()
+        acc = pl_client()
 
-        status = ItemDealStatuses.__members__.get(status_str)
-        if status not in (ItemDealStatuses.SENT, ItemDealStatuses.ROLLED_BACK):
+        status = DealStatus.__members__.get(status_str)
+        if status not in (DealStatus.SENT, DealStatus.ROLLED_BACK):
             raise Exception("❌ Неизвестное действие со сделкой")
         await throw_float_message(state, callback.message, "⌛", callback=callback) # кнопки убираем до запроса — второе нажатие ничего не сделает
         await pl_call(acc.update_deal, deal_id, status)
 
-        if status == ItemDealStatuses.SENT:
+        if status == DealStatus.SENT:
             text = "✅ Сделка <b>успешно подтверждена</b>"
         else:
             text = "✅ По сделке <b>успешно оформлен возврат</b>"
@@ -148,11 +148,11 @@ async def callback_apply_deal_status(callback: CallbackQuery, callback_data: cal
         return await notify(callback, "⏳ Уже выполняется — дождитесь результата", alert=True)
     try:
         await state.set_state(None)
-        status = ItemDealStatuses.__members__.get(callback_data.st)
-        if status not in (ItemDealStatuses.SENT, ItemDealStatuses.ROLLED_BACK, ItemDealStatuses.CONFIRMED):
+        status = DealStatus.__members__.get(callback_data.st)
+        if status not in (DealStatus.SENT, DealStatus.ROLLED_BACK, DealStatus.CONFIRMED):
             raise Exception("❌ Неизвестное действие со сделкой")
         await throw_float_message(state, callback.message, "⌛", callback=callback) # кнопки убираем до запроса — второе нажатие ничего не сделает
-        await pl_call(pl_account().update_deal, callback_data.id, status)
+        await pl_call(pl_client().update_deal, callback_data.id, status)
         await callback_deal_page(callback, calls.DealPage(id=callback_data.id), state)
     except Exception as e:
         await throw_float_message(
@@ -231,7 +231,7 @@ async def callback_fast_report_deal_problem(callback: CallbackQuery, callback_da
         await state.set_state(None)
         data = await state.get_data()
 
-        acc = pl_account()
+        acc = pl_client()
 
         mt_id = data.get("mt_id")
         problem_desc = data.get("problem_desc")
@@ -275,7 +275,7 @@ async def callback_report_deal_problem(callback: CallbackQuery, callback_data: c
         await state.set_state(None)
         data = await state.get_data()
 
-        acc = pl_account()
+        acc = pl_client()
 
         mt_id = data.get("mt_id")
         problem_desc = data.get("problem_desc")
@@ -318,7 +318,7 @@ async def callback_publish_item(callback: CallbackQuery, callback_data: calls.Pu
         await state.update_data(item_pr_status_id=None) # выбор одноразовый: повторное нажатие не спишет деньги второй раз
         await throw_float_message(state, callback.message, "⌛", callback=callback)
 
-        await pl_call(pl_account().publish_item, item_id, status_id)
+        await pl_call(pl_client().publish_item, item_id, status_id)
 
         await callback_item_page(
             callback, calls.ItemPage(id=item_id), state
@@ -350,7 +350,7 @@ async def callback_increase_item_priority(callback: CallbackQuery, callback_data
         await state.update_data(item_pr_status_id=None) # выбор одноразовый: повторное нажатие не спишет деньги второй раз
         await throw_float_message(state, callback.message, "⌛", callback=callback)
 
-        await pl_call(pl_account().increase_item_priority_status, item_id, status_id)
+        await pl_call(pl_client().increase_item_priority_status, item_id, status_id)
 
         await callback_item_page(
             callback, calls.ItemPage(id=item_id), state
@@ -378,7 +378,7 @@ async def callback_delete_item(callback: CallbackQuery, callback_data: calls.Del
         last_page = data.get("last_page", 0)
 
         await throw_float_message(state, callback.message, "⌛") # на коллбэк отвечает тост об удалении ниже
-        await pl_call(pl_account().remove_item, item_id)
+        await pl_call(pl_client().remove_item, item_id)
         await notify(callback, "🗑️ Товар удалён")
 
         # в кэше списка убираем именно этот товар: в общем стейте группы мог лежать уже другой

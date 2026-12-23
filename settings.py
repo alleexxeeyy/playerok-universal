@@ -27,7 +27,6 @@ CONFIG = SettingsFile(
                 "user_agent": "",
                 "proxy": "",
                 "requests_timeout": 30,
-                "engine": "v2",
                 "min_request_interval_ms": 0
             },
             "watermark": {

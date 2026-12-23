@@ -1,38 +1,38 @@
 from datetime import datetime, timedelta
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.enums import TransactionStatuses, TransactionOperations, TransactionProviderIds
+from playerokapi.models import TransactionOperation, TransactionProviderId, TransactionStatus
 
 from .. import callback_datas as calls
 
 
 def transactions_filter_kb(filter, last_page=0):
-    st1 = "・" if filter["status"] == TransactionStatuses.PENDING else ""
-    st2 = "・" if filter["status"] == TransactionStatuses.PROCESSING else ""
-    st3 = "・" if filter["status"] == TransactionStatuses.CONFIRMED else ""
-    st4 = "・" if filter["status"] == TransactionStatuses.ROLLED_BACK else ""
-    st5 = "・" if filter["status"] == TransactionStatuses.FAILED else ""
+    st1 = "・" if filter["status"] == TransactionStatus.PENDING else ""
+    st2 = "・" if filter["status"] == TransactionStatus.PROCESSING else ""
+    st3 = "・" if filter["status"] == TransactionStatus.CONFIRMED else ""
+    st4 = "・" if filter["status"] == TransactionStatus.ROLLED_BACK else ""
+    st5 = "・" if filter["status"] == TransactionStatus.FAILED else ""
     st6 = "・" if filter["status"] == None else ""
     
-    op1 = "・" if filter["operation"] == TransactionOperations.DEPOSIT else ""
-    op2 = "・" if filter["operation"] == TransactionOperations.BUY else ""
-    op3 = "・" if filter["operation"] == TransactionOperations.SELL else ""
-    op4 = "・" if filter["operation"] == TransactionOperations.ITEM_PREMIUM_PRIORITY else ""
-    op5 = "・" if filter["operation"] == TransactionOperations.WITHDRAW else ""
-    op6 = "・" if filter["operation"] == TransactionOperations.MANUAL_BALANCE_INCREASE else ""
-    op7 = "・" if filter["operation"] == TransactionOperations.MANUAL_BALANCE_DECREASE else ""
-    op8 = "・" if filter["operation"] == TransactionOperations.REFERRAL_BONUS else ""
-    op9 = "・" if filter["operation"] == TransactionOperations.STEAM_DEPOSIT else ""
+    op1 = "・" if filter["operation"] == TransactionOperation.DEPOSIT else ""
+    op2 = "・" if filter["operation"] == TransactionOperation.BUY else ""
+    op3 = "・" if filter["operation"] == TransactionOperation.SELL else ""
+    op4 = "・" if filter["operation"] == TransactionOperation.ITEM_PREMIUM_PRIORITY else ""
+    op5 = "・" if filter["operation"] == TransactionOperation.WITHDRAW else ""
+    op6 = "・" if filter["operation"] == TransactionOperation.MANUAL_BALANCE_INCREASE else ""
+    op7 = "・" if filter["operation"] == TransactionOperation.MANUAL_BALANCE_DECREASE else ""
+    op8 = "・" if filter["operation"] == TransactionOperation.REFERRAL_BONUS else ""
+    op9 = "・" if filter["operation"] == TransactionOperation.STEAM_DEPOSIT else ""
     op10 = "・" if filter["operation"] == None else ""
 
-    pr1 = "・" if filter["provider_id"] == TransactionProviderIds.LOCAL else ""
-    pr2 = "・" if filter["provider_id"] == TransactionProviderIds.SBP else ""
-    pr3 = "・" if filter["provider_id"] == TransactionProviderIds.BANK_CARD_RU else ""
-    pr4 = "・" if filter["provider_id"] == TransactionProviderIds.BANK_CARD_BY else ""
-    pr5 = "・" if filter["provider_id"] == TransactionProviderIds.BANK_CARD else ""
-    pr6 = "・" if filter["provider_id"] == TransactionProviderIds.YMONEY else ""
-    pr7 = "・" if filter["provider_id"] == TransactionProviderIds.USDT else ""
-    pr8 = "・" if filter["provider_id"] == TransactionProviderIds.PENDING_INCOME else ""
+    pr1 = "・" if filter["provider_id"] == TransactionProviderId.LOCAL else ""
+    pr2 = "・" if filter["provider_id"] == TransactionProviderId.SBP else ""
+    pr3 = "・" if filter["provider_id"] == TransactionProviderId.BANK_CARD_RU else ""
+    pr4 = "・" if filter["provider_id"] == TransactionProviderId.BANK_CARD_BY else ""
+    pr5 = "・" if filter["provider_id"] == TransactionProviderId.BANK_CARD else ""
+    pr6 = "・" if filter["provider_id"] == TransactionProviderId.YMONEY else ""
+    pr7 = "・" if filter["provider_id"] == TransactionProviderId.USDT else ""
+    pr8 = "・" if filter["provider_id"] == TransactionProviderId.PENDING_INCOME else ""
     pr9 = "・" if filter["provider_id"] == None else ""
     
     min_sym = "・" if (filter["min_value"] or 0) > 0 else ""

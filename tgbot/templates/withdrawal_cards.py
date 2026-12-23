@@ -2,7 +2,7 @@ import math
 import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import UserBankCard
+from playerokapi.models import UserBankCard
 
 from .. import callback_datas as calls
 
@@ -30,7 +30,7 @@ def withdrawal_cards_kb(bank_cards: list[UserBankCard], page=0):
     for card in list(bank_cards)[start_offset:end_offset]:
         card_number = f"{card.card_first_six}****{card.card_last_four}"
         rows.append([InlineKeyboardButton(
-            text=f"{card_number} ({card.card_type.name})", 
+            text=f"{card_number} ({getattr(card.card_type, 'name', '?')})", 
             callback_data=calls.SelectBankCard(id=card.id).pack()
         )])
 

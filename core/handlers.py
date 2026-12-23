@@ -260,9 +260,15 @@ def _modules_playerok_handlers() -> set:
     return handlers
 
 
+def has_legacy_handlers() -> bool:
+    # сделки плагинам с привязкой товаров отдаёт ядро (fulfillment), в мост 1.x их не считаем
+    return any(event != EventTypes.NEW_DEAL or not getattr(handler, "matches_item", None)
+               for event, handlers in _playerok_event_handlers.items() for handler in handlers)
+
+
 async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: bool = False):
     """
-    Вызывает ивент бота.
+    Вызывает хендлеры плагинов на PlayerokAPI 1.x для события.
 
     :param event: Тип ивента.
     :type event: `playerokapi.enums.EventTypes`
@@ -270,19 +276,14 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
     :param args: Аргументы.
     :type args: `list`
 
-    :param skip_modules: Не вызывать хендлеры модулей (только хендлеры самого бота).
+    :param skip_modules: Не вызывать хендлеры модулей.
     :type skip_modules: `bool`
     """
     handlers = list(_playerok_event_handlers.get(event, [])) # модуль могут выключить из ТГ посреди события
-    fulfillment = None
-    if event == EventTypes.NEW_DEAL and not skip_modules and len(args) == 2:
-        fulfillment = getattr(args[0], "fulfillment", None)
-        if fulfillment:
-            await fulfillment.route(args[1])
     modules_handlers = _modules_playerok_handlers() if skip_modules else set()
     for handler in handlers:
-        if fulfillment and getattr(handler, "matches_item", None):
-            continue # плагинам с привязкой товаров сделку отдаёт fulfillment.issue
+        if event == EventTypes.NEW_DEAL and getattr(handler, "matches_item", None):
+            continue # плагинам с привязкой товаров сделку отдаёт ядро — fulfillment
         if skip_modules and (
             handler in modules_handlers
             or str(getattr(handler, "__module__", "")).startswith("modules.")
@@ -292,12 +293,6 @@ async def call_playerok_event(event: EventTypes, args: list = [], skip_modules: 
             await handler(*args)
         except Exception as e:
             logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке хендлера «{handler_name(handler)}» для ивента Playerok «{event.name}»: {Fore.WHITE}{e}")
-            logger.debug(traceback.format_exc())
-    if fulfillment:
-        try:
-            await fulfillment.issue(args[1])
-        except Exception as e:
-            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при выдаче товара по сделке {args[1].deal.id}: {Fore.WHITE}{e}")
             logger.debug(traceback.format_exc())
 
 _playerok_routers: list = []

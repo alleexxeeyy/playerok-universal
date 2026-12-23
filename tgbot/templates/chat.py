@@ -3,8 +3,7 @@ import pytz
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from datetime import datetime, timedelta
 
-from playerokapi.types import Chat, ChatMessage, UserTypes
-from playerokapi.enums import ChatTypes, ItemDealStatuses
+from playerokapi.models import Chat, ChatMessage, ChatType, DealStatus, UserType
 
 from core.text import esc
 from .. import callback_datas as calls
@@ -12,28 +11,28 @@ from .. import callback_datas as calls
 
 def chat_title(chat: Chat | None) -> str:
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = getattr(plbot(), "account", None)
+    me = getattr(plbot(), "account_id", None)
     chat_type = getattr(chat, "type", None)
-    if chat_type == ChatTypes.PM:
-        user = next((u for u in chat.users or [] if acc is None or u.id != acc.id), None)
+    if chat_type == ChatType.PM:
+        user = next((u for u in chat.users or [] if me is None or u.id != me), None)
         return f"👤 {esc(user.username)}" if user else "👤 Чат"
-    if chat_type == ChatTypes.NOTIFICATIONS:
+    if chat_type == ChatType.NOTIFICATIONS:
         return "🔔 Уведомления"
-    if chat_type == ChatTypes.SUPPORT:
+    if chat_type == ChatType.SUPPORT:
         return "🛡️ Поддержка"
     return "Чат"
 
 
 def chat_text(chat: Chat, msgs: list[ChatMessage]):
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
+    me = plbot().account_id
     chat_name = chat_title(chat)
 
     msgs_frmtd = ""
     for msg in msgs:
         if msg.user and msg.user.username:
-            username = f"👤 {esc(msg.user.username)}" if msg.user.role == UserTypes.USER else esc(msg.user.username)
-            if msg.user.id == acc.id:
+            username = f"👤 {esc(msg.user.username)}" if msg.user.role == UserType.USER else esc(msg.user.username)
+            if msg.user.id == me:
                 username = username + " (Вы)"
         else:
             username = chat_name
@@ -41,19 +40,19 @@ def chat_text(chat: Chat, msgs: list[ChatMessage]):
         if msg:
             msg_text = ""
             if msg.deal:
-                if msg.deal.status == ItemDealStatuses.PAID:
+                if msg.deal.status == DealStatus.PAID:
                     msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Сделка оплачена*</i></a>'
-                elif msg.deal.status == ItemDealStatuses.PENDING:
+                elif msg.deal.status == DealStatus.PENDING:
                     msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Товар в ожидании*</i></a>'
-                elif msg.deal.status == ItemDealStatuses.SENT:
+                elif msg.deal.status == DealStatus.SENT:
                     msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Продавец подтвердил сделку*</i></a>'
-                elif msg.deal.status == ItemDealStatuses.CONFIRMED:
+                elif msg.deal.status == DealStatus.CONFIRMED:
                     msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Покупатель подтвердил выполнение*</i></a>'
-                elif msg.deal.status == ItemDealStatuses.CONFIRMED_AUTOMATICALLY:
+                elif msg.deal.status == DealStatus.CONFIRMED_AUTOMATICALLY:
                     msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Выполнение подтверждение автоматически*</i></a>'
-                elif msg.deal.status == ItemDealStatuses.ROLLED_BACK:
+                elif msg.deal.status == DealStatus.ROLLED_BACK:
                     msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Оформлен возврат*</i></a>'
-                elif msg.deal.status == ItemDealStatuses.HAS_PROBLEM:
+                elif msg.deal.has_problem:
                     msg_text = f'<a href="https://playerok.com/deal/{msg.deal.id}"><i>*Покупатель сообщил о проблеме*</i></a>'
             elif msg.text:
                 msg_text = esc(msg.text)
@@ -66,12 +65,8 @@ def chat_text(chat: Chat, msgs: list[ChatMessage]):
                     imgs.append(f'<a href="{esc(file.url)}">*Изображение {i}*</a>')
                 msg_text = ", ".join(imgs) + ((" " + msg_text) if msg_text else "")
 
-            iso_dt = msg.created_at
-            if iso_dt.endswith("Z"):
-                iso_dt = iso_dt[:-1] + "+00:00"
-
             now = datetime.now().astimezone(pytz.timezone("Europe/Moscow"))
-            dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
+            dt = (msg.created_at or now).astimezone(pytz.timezone("Europe/Moscow"))
             strf = "%H:%M:%S" if now - dt <= timedelta(days=1) else "%d.%m %H:%M:%S"
             msg_date = dt.strftime(strf)
 
@@ -103,7 +98,7 @@ def chat_kb(chat: Chat, last_page=0):
         ]
     ]
 
-    unread = chat.unread_messages_counter
+    unread = chat.unread_messages_counter or 0
     if unread > 0:
         rows.insert(1, [InlineKeyboardButton(text=f"👁️ Прочитать ({unread} сообщений)", callback_data="mark_chat_as_read")])
 

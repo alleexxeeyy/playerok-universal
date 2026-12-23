@@ -7,13 +7,13 @@ from aiogram.fsm.context import FSMContext
 import asyncio
 
 from settings import Settings as sett
-from playerokapi.enums import MessageTemplateTypes, SortDirections, ReviewStatuses
+from playerokapi.models import MessageTemplateType, SortDirection
 
 from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
 from ..helpful import throw_float_message
-from ..helpful import pl_call, pl_account
+from ..helpful import pl_call, pl_client
 
 
 router = Router()
@@ -458,7 +458,7 @@ def default_filter(kind: str) -> dict:
             "category_name": None,
             "min_item_price": None,
             "max_item_price": None,
-            "sort_direction": SortDirections.DESC
+            "sort_direction": SortDirection.DESC
         },
     }[kind]
 
@@ -495,11 +495,11 @@ async def render_chats(message: Message, state: FSMContext, page: int, callback:
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            chat_lst = pl_account().get_chats(
+            chat_lst = pl_client().get_chats(
                 count=24,
                 after_cursor=after_cursor
             )
-            return chat_lst.chats, chat_lst.page_info.end_cursor
+            return chat_lst.items, chat_lst.page_info.end_cursor
 
         chats = await load_cursor_list(state, message, "chats", page, fetch, reset=upd)
         page = min(page, max(math.ceil(len(chats) / 12), 1) - 1)
@@ -544,13 +544,13 @@ async def render_deals(message: Message, state: FSMContext, page: int, callback:
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            deal_lst = pl_account().get_deals(
+            deal_lst = pl_client().get_deals(
                 count=24,
                 direction=deals_filter["direction"],
                 statuses=deals_filter["statuses"] or None,
                 after_cursor=after_cursor
             )
-            return deal_lst.deals, deal_lst.page_info.end_cursor
+            return deal_lst.items, deal_lst.page_info.end_cursor
 
         deals = await load_cursor_list(state, message, "deals", page, fetch, reset=upd or filter_updated)
         page = min(page, max(math.ceil(len(deals) / 12), 1) - 1)
@@ -579,19 +579,27 @@ async def callback_deals_pagination(callback: CallbackQuery, callback_data: call
     await render_deals(callback.message, state, callback_data.page, callback, upd=callback_data.upd)
 
 
-def message_template_type(value) -> MessageTemplateTypes:
+# в кнопках тип шаблона жалобы — число (так он записан и в уже отправленных сообщениях): 0 активная сделка, 1 завершённая
+MESSAGE_TEMPLATE_TYPES = (MessageTemplateType.ACTIVE_DEAL_PROBLEM, MessageTemplateType.FINISHED_DEAL_PROBLEM)
+
+
+def message_template_type(value) -> MessageTemplateType:
     # в кнопках тип бывает и числом, и строкой: «0» == 0 не сравнивалось, и всегда открывались категории завершённой сделки
-    try: return MessageTemplateTypes(int(value))
-    except (TypeError, ValueError): return MessageTemplateTypes.FINISHED_DEAL_PROBLEM
+    try: return MESSAGE_TEMPLATE_TYPES[int(value)]
+    except (TypeError, ValueError, IndexError): return MessageTemplateType.FINISHED_DEAL_PROBLEM
 
 
-async def load_message_templates(state: FSMContext, message: Message, acc, type: MessageTemplateTypes) -> list:
+def message_template_code(type: MessageTemplateType) -> int:
+    return MESSAGE_TEMPLATE_TYPES.index(type)
+
+
+async def load_message_templates(state: FSMContext, message: Message, acc, type: MessageTemplateType) -> list:
     # категории жалоб у активной и завершённой сделки разные — кэш по типу, иначе жалоба уйдёт с чужой категорией
     key = f"mts_{type.name}"
     mt = (await state.get_data()).get(key) or []
     if not mt:
         await throw_float_message(state, message, "⌛️")
-        mt = (await pl_call(acc.get_message_templates, count=24, type=type)).message_templates
+        mt = (await pl_call(acc.get_message_templates, count=24, type=type)).items
     await state.update_data(mts=mt, **{key: mt})
     return mt
 
@@ -602,7 +610,7 @@ async def render_sel_message_template(message: Message, state: FSMContext, page:
     type_int = data.get("message_template_type")
     try:
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = pl_account()
+        acc = pl_client()
 
         await state.update_data(last_page=page)
 
@@ -614,7 +622,7 @@ async def render_sel_message_template(message: Message, state: FSMContext, page:
             state=state,
             message=message,
             text=templ.deal_float_text("🗂️ Выберите <b>категорию проблемы</b>:"),
-            reply_markup=templ.sel_message_template_kb(mt, deal_id, type.value, page),
+            reply_markup=templ.sel_message_template_kb(mt, deal_id, message_template_code(type), page),
             callback=callback
         )
     except Exception as e:
@@ -640,7 +648,7 @@ async def render_fast_sel_message_template(message: Message, state: FSMContext, 
     type_int = data.get("message_template_type")
     try:
         from plbot.playerokbot import get_playerok_bot as plbot
-        acc = pl_account()
+        acc = pl_client()
 
         await state.update_data(last_page=page)
 
@@ -652,7 +660,7 @@ async def render_fast_sel_message_template(message: Message, state: FSMContext, 
             state=state,
             message=message,
             text=templ.deal_float_text("🗂️ Выберите <b>категорию проблемы</b>:"),
-            reply_markup=templ.fast_sel_message_template_kb(mt, deal_id, str(type.value), page),
+            reply_markup=templ.fast_sel_message_template_kb(mt, deal_id, message_template_code(type), page),
             callback=callback
         )
     except Exception as e:
@@ -688,7 +696,7 @@ async def render_items(message: Message, state: FSMContext, page: int, callback:
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            item_lst = pl_account().get_my_items(
+            item_lst = pl_client().get_my_items(
                 game_id=items_filter["game_id"],
                 category_id=items_filter["category_id"],
                 statuses=items_filter["statuses"] or None,
@@ -740,7 +748,7 @@ async def render_transactions(message: Message, state: FSMContext, page: int, ca
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            transaction_lst = pl_account().get_transactions(
+            transaction_lst = pl_client().get_transactions(
                 status=transactions_filter["status"],
                 operation=transactions_filter["operation"],
                 provider_id=transactions_filter["provider_id"],
@@ -751,7 +759,7 @@ async def render_transactions(message: Message, state: FSMContext, page: int, ca
                 count=24,
                 after_cursor=after_cursor
             )
-            return transaction_lst.transactions, transaction_lst.page_info.end_cursor
+            return transaction_lst.items, transaction_lst.page_info.end_cursor
 
         transactions = await load_cursor_list(state, message, "transactions", page, fetch, reset=upd or filter_updated)
         page = min(page, max(math.ceil(len(transactions) / 12), 1) - 1)
@@ -796,7 +804,7 @@ async def render_reviews(message: Message, state: FSMContext, page: int, callbac
         from plbot.playerokbot import get_playerok_bot as plbot
 
         def fetch(after_cursor):
-            review_lst = pl_account().get_my_reviews(
+            review_lst = pl_client().get_my_reviews(
                 status=reviews_filter["status"],
                 comment_required=reviews_filter["comment_required"],
                 rating=reviews_filter["rating"],
@@ -808,7 +816,7 @@ async def render_reviews(message: Message, state: FSMContext, page: int, callbac
                 count=24,
                 after_cursor=after_cursor
             )
-            return review_lst.reviews, review_lst.page_info.end_cursor
+            return review_lst.items, review_lst.page_info.end_cursor
 
         reviews = await load_cursor_list(state, message, "reviews", page, fetch, reset=upd or filter_updated)
         page = min(page, max(math.ceil(len(reviews) / 12), 1) - 1)

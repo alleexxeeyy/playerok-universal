@@ -1,19 +1,19 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.enums import ItemDealDirections, ItemDealStatuses
+from playerokapi.models import DealDirection, DealStatus
 
 from .. import callback_datas as calls
 
 
 def deals_filter_kb(filter, last_page=0):
-    di1 = "・" if filter["direction"] == ItemDealDirections.IN else ""
-    di2 = "・" if filter["direction"] == ItemDealDirections.OUT else ""
+    di1 = "・" if filter["direction"] == DealDirection.IN else ""
+    di2 = "・" if filter["direction"] == DealDirection.OUT else ""
     di3 = "・" if filter["direction"] == None else ""
 
-    st1 = "・" if ItemDealStatuses.PAID in filter["statuses"] else ""
-    st2 = "・" if ItemDealStatuses.SENT in filter["statuses"] else ""
-    st3 = "・" if ItemDealStatuses.CONFIRMED in filter["statuses"] else ""
-    st4 = "・" if ItemDealStatuses.ROLLED_BACK in filter["statuses"] else ""
+    st1 = "・" if DealStatus.PAID in filter["statuses"] else ""
+    st2 = "・" if DealStatus.SENT in filter["statuses"] else ""
+    st3 = "・" if DealStatus.CONFIRMED in filter["statuses"] else ""
+    st4 = "・" if DealStatus.ROLLED_BACK in filter["statuses"] else ""
     st5 = "・" if filter["statuses"] == [] else ""
 
     rows = [

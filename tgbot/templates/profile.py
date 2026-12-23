@@ -1,6 +1,5 @@
 import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from datetime import datetime
 
 from .. import callback_datas as calls
 
@@ -8,8 +7,7 @@ from .. import callback_datas as calls
 def profile_text():
     from plbot.playerokbot import get_playerok_bot
     
-    acc = get_playerok_bot().account # свежие данные подтягивает хендлер, шаблон в Playerok не ходит
-    profile = acc.profile
+    profile = get_playerok_bot().me # свежие данные подтягивает хендлер, шаблон в Playerok не ходит
     
     txt = textwrap.dedent(f"""
         <b>👤 Мой профиль</b>
@@ -39,7 +37,7 @@ def profile_text():
         <b>・ ➖ Завершено:</b> {profile.stats.deals.outgoing.finished}
         <b>・ ♾️ Всего:</b> {profile.stats.deals.outgoing.total}
         
-        <b>📅 Дата регистрации:</b> {datetime.fromisoformat(profile.created_at.replace('Z', '+00:00')).strftime('%d.%m.%Y %H:%M:%S')}
+        <b>📅 Дата регистрации:</b> {profile.created_at.strftime('%d.%m.%Y %H:%M:%S') if profile.created_at else '-'}
     """)
     return txt
 

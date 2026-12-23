@@ -9,14 +9,14 @@ from core.storage import StorageWriteError
 from .. import templates as templ
 from .. import callback_datas as calls
 from ..helpful import throw_float_message, answer_callback
-from ..helpful import pl_call, pl_account, pl_bot, notify
+from ..helpful import pl_call, pl_client, pl_bot, notify
 
 
 router = Router()
 
 
 async def _load_withdrawal_info(state: FSMContext):
-    acc = pl_account()
+    acc = pl_client()
 
     config = sett.get("config")
     credentials_type = config["playerok"]["auto_withdrawal"]["credentials_type"]
@@ -30,7 +30,7 @@ async def _load_withdrawal_info(state: FSMContext):
         cards, crsr = [], None
         while True: # карты со всех страниц, а не только с последней
             card_list = await pl_call(acc.get_verified_cards, after_cursor=crsr)
-            cards += card_list.bank_cards or []
+            cards += card_list.items
             if not card_list.page_info.has_next_page: break
             crsr = card_list.page_info.end_cursor
         

@@ -52,6 +52,7 @@ class PlayerokRuntime:
         self._legacy_stuck = False
         self._pending_lock = threading.Lock()
         self._stop_event: asyncio.Event | None = None
+        self._go: asyncio.Event | None = None
         # куки сохраняем и отдаём старому Account вне loop: Account держит свой _auth_lock, пока ждёт место в шлюзе
         self._cookies_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="playerok-cookies")
         self._stopping = False
@@ -72,15 +73,24 @@ class PlayerokRuntime:
         _runtime = self
         return True
 
+    def listen(self):
+        # клиент уже подключён, события начинаем принимать, когда бот готов (проверен аккаунт, подготовлена выдача)
+        loop, go = self.loop, self._go
+        if loop is not None and go is not None and not loop.is_closed():
+            try: loop.call_soon_threadsafe(go.set)
+            except RuntimeError: pass
+
     def stop(self):
         self._stopping = True
-        loop, dispatcher, stop_event = self.loop, self.dispatcher, self._stop_event
+        loop, dispatcher, stop_event, go = self.loop, self.dispatcher, self._stop_event, self._go
         if loop is not None and not loop.is_closed():
             try:
                 if dispatcher is not None:
                     loop.call_soon_threadsafe(dispatcher.stop)
                 if stop_event is not None:
                     loop.call_soon_threadsafe(stop_event.set)
+                if go is not None:
+                    loop.call_soon_threadsafe(go.set)
             except RuntimeError:
                 pass
         if self.legacy_loop is not None and not self.legacy_loop.is_closed():
@@ -109,6 +119,7 @@ class PlayerokRuntime:
     async def _main(self):
         self.loop = asyncio.get_running_loop()
         self._stop_event = asyncio.Event()
+        self._go = asyncio.Event()
         try:
             await self._setup()
             if self._stopping:
@@ -122,6 +133,7 @@ class PlayerokRuntime:
             self.ready.set()
             return
         self.ready.set()
+        await self._go.wait()
         heartbeat = asyncio.ensure_future(self._heartbeat())
         try:
             await self._supervise()
@@ -165,22 +177,35 @@ class PlayerokRuntime:
         dispatcher["plbot"] = self.plbot
         bridge = Router(name="legacy-bridge")
         for event_type in EventType:
+            dispatcher.on(event_type)(self._mark)
             bridge.on(event_type)(self._bridge)
+        # порядок: пометка события, хендлеры бота, плагины 1.x, выдача плагинов по привязке, потом роутеры модулей 2.0
+        dispatcher.include_router(self.plbot.build_router())
         dispatcher.include_router(bridge)
+        dispatcher.include_router(self.plbot.build_issue_router())
         self.dispatcher = dispatcher
 
-    async def _bridge(self, event):
-        from playerokapi._compat import to_legacy
-
+    async def _mark(self, event):
         self.last_event_at = time.time()
-        legacy = to_legacy(event)
-        blacklisted = self.plbot.is_blacklisted_event(legacy)
-        event.__dict__["_blacklisted"] = blacklisted
+        event.__dict__["_blacklisted"] = self.plbot.is_blacklisted_event(event)
 
+    async def _bridge(self, event):
+        # у покупателя из ЧС хендлеры плагинов не вызываются, а своих хендлеров 1.x у бота больше нет
+        if event.__dict__.get("_blacklisted") or not core_handlers.has_legacy_handlers():
+            return
+        from core.legacy import legacy_event
+
+        legacy = legacy_event(event)
+        await self.run_legacy(core_handlers.call_playerok_event(legacy.type, [self.plbot, legacy]), legacy.type.name)
+
+    async def run_legacy(self, coro, name: str):
+        # код плагинов 1.x — в потоке playerok-legacy: их синхронные plbot.send_message / plbot.account.* не стопорят события
+        if self._stopping:
+            return coro.close()
         with self._pending_lock:
             self._legacy_pending += 1
             stuck = self._legacy_stuck
-        future = asyncio.run_coroutine_threadsafe(self._run_legacy(legacy, blacklisted), self.legacy_loop)
+        future = asyncio.run_coroutine_threadsafe(self._run_legacy(coro), self.legacy_loop)
         if stuck:
             # старые хендлеры ещё висят на прошлом событии — это встанет за ним по порядку, плагинам 2.0 ждать незачем
             return
@@ -191,21 +216,21 @@ class PlayerokRuntime:
             with self._pending_lock:
                 self._legacy_stuck = self._legacy_pending > 0
             logger.warning(
-                f"{Fore.LIGHTYELLOW_EX}Хендлеры Playerok обрабатывают {legacy.type.name} дольше {LEGACY_TIMEOUT} сек. "
+                f"{Fore.LIGHTYELLOW_EX}Хендлеры Playerok обрабатывают {name} дольше {LEGACY_TIMEOUT} сек. "
                 f"{Fore.WHITE}События идут плагинам 2.0 без ожидания, старым хендлерам придут по порядку, когда эти закончат"
             )
             logger.debug(f"Где висят хендлеры:\n{self._legacy_stack()}")
         except Exception:
-            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке события {legacy.type.name}: {Fore.WHITE}{traceback.format_exc()}")
+            logger.error(f"{Fore.LIGHTRED_EX}Ошибка при обработке события {name}: {Fore.WHITE}{traceback.format_exc()}")
 
-    async def _run_legacy(self, legacy, blacklisted: bool):
+    async def _run_legacy(self, coro):
         if self._legacy_lock is None:
             self._legacy_lock = asyncio.Lock()
         try:
             async with self._legacy_lock:
                 self.legacy_busy_since = time.monotonic()
                 try:
-                    await core_handlers.call_playerok_event(legacy.type, [self.plbot, legacy], skip_modules=blacklisted)
+                    await coro
                 finally:
                     self.legacy_busy_since = None
         finally:

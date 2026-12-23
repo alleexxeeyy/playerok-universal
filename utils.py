@@ -1,5 +1,6 @@
 import os
 import glob
+import asyncio
 import time
 import pytz
 import re
@@ -18,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from collections import Counter
 
 from playerokapi.account import Account
-from playerokapi.exceptions import BotCheckDetectedException, UnauthorizedError, RequestFailedError
+from playerokapi.errors import BotCheckError, HTTPError, UnauthorizedError
 
 from settings import Settings as sett
 from core.storage import store, StorageWriteError
@@ -196,24 +197,6 @@ def is_token_valid(token: str) -> bool:
         return False
 
 
-def is_pl_account_working() -> tuple[bool, str]:
-    try:
-        create_pl_account().get()
-        return True, ""
-    except BotCheckDetectedException:
-        return False, "Бот-проверка заметила подозрительную активность при подключении к аккаунту Playerok. Чтобы продолжить работу, вам нужно указать актуальные Cookie-данные вашего авторизованного Playerok аккаунта."
-    except:
-        return False, ""
-
-
-def is_pl_account_banned() -> bool:
-    try:
-        acc = create_pl_account().get()
-        return acc.profile.is_blocked
-    except:
-        return False
-
-
 def is_user_agent_valid(ua: str) -> bool:
     if not ua or not (10 <= len(ua) <= 512):
         return False
@@ -295,7 +278,8 @@ def parse_item_ref(text: str) -> tuple[str, str]:
     raise Exception("не похоже ни на ссылку, ни на slug, ни на ID")
 
 
-def resolve_item_ref(account: Account, text: str) -> dict:
+def resolve_item_ref(account, text: str) -> dict:
+    # account — клиент 2.0 (ThreadsafeClient) или Account 1.x: нужны get_item и id
     kind, value = parse_item_ref(text)
 
     try:
@@ -319,7 +303,7 @@ def resolve_item_ref(account: Account, text: str) -> dict:
 
 
 def resolve_item_refs(
-    account: Account,
+    account,
     lines: list[str],
     limit: int = ITEM_REFS_LIMIT,
     delay: float = ITEM_REFS_DELAY
@@ -626,7 +610,7 @@ def notify_pl_session_ended():
         from core.console import log_panel
         from plbot.playerokbot import get_playerok_bot
 
-        if startup.is_setup_mode() or not getattr(get_playerok_bot(), "account", None):
+        if startup.is_setup_mode() or not getattr(get_playerok_bot(), "client", None):
             return
 
         cookies = sett.get("config")["playerok"]["api"]["cookies"]
@@ -990,7 +974,7 @@ def diagnose_playerok() -> dict | None:
 
     # запросы к Playerok сами повторяются на 429/5xx с паузами до 2 минут — ограничиваем общее время проверки
     try:
-        account = _run_with_timeout(lambda: create_pl_account().get(), DIAGNOSE_TIMEOUT)
+        profile = _run_with_timeout(_probe_playerok, DIAGNOSE_TIMEOUT)
     except FutureTimeout:
         return {"code": "server", "text": f"Playerok не ответил за {DIAGNOSE_TIMEOUT} сек", "transient": True}
     except UnauthorizedError:
@@ -999,13 +983,13 @@ def diagnose_playerok() -> dict | None:
             "text": "Playerok не принял Cookie-данные — скорее всего, они устарели. Скопируйте свежие из браузера, где вы вошли в аккаунт",
             "transient": False
         }
-    except BotCheckDetectedException:
+    except BotCheckError:
         return {
             "code": "bot_check",
             "text": "Playerok включил проверку на бота — нужны свежие Cookie-данные из браузера, где вы вошли в аккаунт",
             "transient": False
         }
-    except RequestFailedError as e:
+    except HTTPError as e:
         return {"code": "server", "text": f"Playerok временно не отвечает (ошибка {e.status_code})", "transient": True}
     except Exception as e:
         reason = str(e).strip()
@@ -1020,9 +1004,30 @@ def diagnose_playerok() -> dict | None:
         reason = escape(reason[:200]) or type(e).__name__
         return {"code": "network", "text": f"Не удалось подключиться к Playerok: {reason}", "transient": True}
 
-    if account.profile.is_blocked:
+    if profile.is_blocked:
         return {"code": "banned", "text": "Аккаунт Playerok заблокирован — на нём бот работать не может", "transient": False}
     return None
+
+
+def _probe_playerok():
+    from playerokapi import Client
+    from core import gate
+
+    api = sett.get("config")["playerok"]["api"]
+
+    async def probe():
+        # Playerok может продлить сессию прямо на проверке — новые токены сохраняем, иначе старые уже не примут
+        async with Client(
+            cookies=api["cookies"],
+            user_agent=api["user_agent"] or None,
+            proxy=normalize_proxy(api["proxy"]) or None,
+            timeout=api["requests_timeout"] or 30,
+            request_gate=gate.get_request_gate(),
+            on_cookies_update=save_pl_cookies
+        ) as client:
+            return client.me
+
+    return asyncio.run(probe())
 
 
 def _order_date(order) -> datetime | None:

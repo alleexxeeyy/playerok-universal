@@ -3,7 +3,7 @@ from html import escape
 from aiogram.types import CallbackQuery
 from aiogram.fsm.context import FSMContext
 
-from playerokapi.enums import PriorityTypes
+from playerokapi.models import PriorityType
 from settings import Settings as sett
 
 from core.text import esc
@@ -12,7 +12,7 @@ from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states as states
 from ..helpful import throw_float_message, require_state_item
-from ..helpful import pl_call, pl_account
+from ..helpful import pl_call, pl_client
 from .navigation import *
 
 
@@ -137,14 +137,14 @@ async def callback_confirm_raise_item(callback: CallbackQuery, state: FSMContext
         item = require_state_item(data)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        pr_statuses = await pl_call(pl_account().get_item_priority_statuses, item.id, item.raw_price)
+        pr_statuses = await pl_call(pl_client().get_item_priority_statuses, item.id, item.raw_price)
         
-        prem_st = next((st for st in pr_statuses if st.price > 0), None)
+        prem_st = next((st for st in pr_statuses if (st.price or 0) > 0), None)
         if not prem_st:
             raise Exception("❌ Playerok не вернул премиум статус для этого товара")
         await state.update_data(item_pr_status_id=prem_st.id, item_pr_status_item=item.id)
 
-        if item.priority == PriorityTypes.DEFAULT:
+        if item.priority == PriorityType.DEFAULT:
             text = (
                 "✔️ Подтвердите <b>повышение приоритета</b>:"
                 f"\n\n・ <b>Товар:</b> {esc(item.name)}"

@@ -2,53 +2,52 @@ import math
 import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import Transaction
-from playerokapi.enums import TransactionStatuses, TransactionDirections, TransactionOperations
+from playerokapi.models import Transaction, TransactionDirection, TransactionOperation, TransactionStatus
 
 from .. import callback_datas as calls
 
 
 def _get_transaction_info(transaction: Transaction):
-    sum_sym = "+" if transaction.direction == TransactionDirections.IN else "-"
+    sum_sym = "+" if transaction.direction == TransactionDirection.IN else "-"
     sum = f"{sum_sym}{transaction.value}"
-    provider = transaction.provider.name
+    provider = transaction.provider.name if transaction.provider else "-"
 
     operation_str = "❔ Неизвестна"
     operation = transaction.operation
     if operation:
-        if operation == TransactionOperations.DEPOSIT:
+        if operation == TransactionOperation.DEPOSIT:
             operation_str = "💳 Пополнение"
-        elif operation == TransactionOperations.BUY:
+        elif operation == TransactionOperation.BUY:
             operation_str = "🛒 Покупка"
-        elif operation == TransactionOperations.SELL:
+        elif operation == TransactionOperation.SELL:
             operation_str = "🤑 Продажа"
-        elif operation == TransactionOperations.ITEM_DEFAULT_PRIORITY:
+        elif operation == TransactionOperation.ITEM_DEFAULT_PRIORITY:
             operation_str = "🛍️ Выставление"
-        elif operation == TransactionOperations.ITEM_PREMIUM_PRIORITY:
+        elif operation == TransactionOperation.ITEM_PREMIUM_PRIORITY:
             operation_str = "🚀 Премиум"
-        elif operation == TransactionOperations.WITHDRAW:
+        elif operation == TransactionOperation.WITHDRAW:
             operation_str = "💰 Выплата"
-        elif operation == TransactionOperations.MANUAL_BALANCE_INCREASE:
+        elif operation == TransactionOperation.MANUAL_BALANCE_INCREASE:
             operation_str = "➕ Начисление"
-        elif operation == TransactionOperations.MANUAL_BALANCE_DECREASE:
+        elif operation == TransactionOperation.MANUAL_BALANCE_DECREASE:
             operation_str = "➖ Списание"
-        elif operation == TransactionOperations.REFERRAL_BONUS:
+        elif operation == TransactionOperation.REFERRAL_BONUS:
             operation_str = "👤 Реферал"
-        elif operation == TransactionOperations.STEAM_DEPOSIT:
+        elif operation == TransactionOperation.STEAM_DEPOSIT:
             operation_str = "🎮 Steam пополнение"
 
     status_str = "Неизвестен"
     status = transaction.status
     if status:
-        if status == TransactionStatuses.PENDING:
+        if status == TransactionStatus.PENDING:
             status_str = "В ожидании"
-        elif status == TransactionStatuses.PROCESSING:
+        elif status == TransactionStatus.PROCESSING:
             status_str = "В заморозке"
-        elif status == TransactionStatuses.CONFIRMED:
+        elif status == TransactionStatus.CONFIRMED:
             status_str = "Успешно"
-        elif status == TransactionStatuses.ROLLED_BACK:
+        elif status == TransactionStatus.ROLLED_BACK:
             status_str = "Возврат"
-        elif status == TransactionStatuses.FAILED:
+        elif status == TransactionStatus.FAILED:
             status_str = "Ошибка"
 
     return sum, provider, operation_str, status_str

@@ -10,14 +10,15 @@ import shutil
 import asyncio
 import os
 
-from playerokapi.enums import (
-    ItemDealDirections, 
-    ItemDealStatuses,
-    ItemStatuses,
-    TransactionStatuses, 
-    TransactionOperations, 
-    TransactionProviderIds,
-    MessageTemplateTypes
+from playerokapi.models import (
+    DealDirection, 
+    DealStatus,
+    ItemStatus,
+    ReviewStatus,
+    TransactionStatus, 
+    TransactionOperation, 
+    TransactionProviderId,
+    MessageTemplateType
 )
 from settings import Settings as sett
 from core.blacklist import get_blacklist_entry, add_to_blacklist, remove_from_blacklist
@@ -30,7 +31,7 @@ from .. import templates as templ
 from .. import callback_datas as calls
 from .. import states
 from ..helpful import throw_float_message, do_auth, notify, answer_callback, require_state_item, show_module_checks, drop_group
-from ..helpful import pl_call, pl_account, pl_bot, claim, release, notify, pop_checked, STALE_LIST_TEXT
+from ..helpful import pl_call, pl_client, pl_bot, claim, release, notify, pop_checked, STALE_LIST_TEXT
 from .navigation import *
 from .pagination import *
 from .page import *
@@ -403,7 +404,7 @@ async def callback_remember_chat_id(callback: CallbackQuery, callback_data: call
         from plbot.playerokbot import get_playerok_bot
         plbot = get_playerok_bot()
         try:
-            chat = await asyncio.to_thread(plbot.account.get_chat, chat_id)
+            chat = await plbot.call(plbot.client.get_chat(chat_id))
             chat_name = plbot.chat_username(chat)
         except Exception:
             chat_name = None
@@ -447,12 +448,12 @@ async def _start_fast_problem(callback: CallbackQuery, state: FSMContext, deal_i
     try:
         mess = await throw_float_message(state, callback.message, "⌛", callback=callback, reply_to=callback.message.message_id) or mess
         await state.update_data(mt_id=None, problem_desc=None) # от прошлой жалобы ничего не тянем
-        deal = await pl_call(pl_account().get_deal, deal_id)
+        deal = await pl_call(pl_client().get_deal, deal_id)
         if deal.has_problem:
             raise Exception("❌ По этой сделке уже открыта проблема")
-        finished = deal.status in (ItemDealStatuses.CONFIRMED, ItemDealStatuses.CONFIRMED_AUTOMATICALLY, ItemDealStatuses.ROLLED_BACK)
-        mt_type = MessageTemplateTypes.FINISHED_DEAL_PROBLEM if finished else MessageTemplateTypes.ACTIVE_DEAL_PROBLEM
-        await state.update_data(deal_id=deal_id, message_template_type=mt_type.value)
+        finished = deal.status in (DealStatus.CONFIRMED, DealStatus.CONFIRMED_AUTOMATICALLY, DealStatus.ROLLED_BACK)
+        mt_type = MessageTemplateType.FINISHED_DEAL_PROBLEM if finished else MessageTemplateType.ACTIVE_DEAL_PROBLEM
+        await state.update_data(deal_id=deal_id, message_template_type=message_template_code(mt_type))
         await render_fast_sel_message_template(mess, state, 0)
     except Exception as e:
         await throw_float_message(state=state, message=mess, text=templ.do_action_text(e), reply_markup=templ.destroy_kb())
@@ -1580,7 +1581,7 @@ async def callback_mark_chat_as_read(callback: CallbackQuery, state: FSMContext)
     chat_id = data.get("chat_id")
 
     try:
-        await pl_call(pl_account().mark_chat_as_read, chat_id)
+        await pl_call(pl_client().mark_chat_as_read, chat_id)
     except Exception as e:
         return await notify(callback, f"❌ Не удалось отметить чат прочитанным: {e}", alert=True)
 
@@ -1618,26 +1619,26 @@ async def callback_change_deals_filter(callback: CallbackQuery, callback_data: c
     
     if 0 < di < 3:
         if not filter["statuses"]:
-            filter["statuses"] = [ItemDealStatuses.PAID]
+            filter["statuses"] = [DealStatus.PAID]
     if di == 1:
-        filter["direction"] = ItemDealDirections.IN
+        filter["direction"] = DealDirection.IN
     if di == 2:
-        filter["direction"] = ItemDealDirections.OUT
+        filter["direction"] = DealDirection.OUT
     if di == 3:
         filter["direction"] = None
         filter["statuses"] = []
 
     if 0 < st < 5:
         if not filter["direction"]:
-            filter["direction"] = ItemDealDirections.IN
+            filter["direction"] = DealDirection.IN
     if st == 1:
-        filter["statuses"] = [ItemDealStatuses.PAID]
+        filter["statuses"] = [DealStatus.PAID]
     if st == 2:
-        filter["statuses"] = [ItemDealStatuses.SENT]
+        filter["statuses"] = [DealStatus.SENT]
     if st == 3:
-        filter["statuses"] = [ItemDealStatuses.CONFIRMED]
+        filter["statuses"] = [DealStatus.CONFIRMED]
     if st == 4:
-        filter["statuses"] = [ItemDealStatuses.ROLLED_BACK]
+        filter["statuses"] = [DealStatus.ROLLED_BACK]
     if st == 5:
         filter["direction"] = None
         filter["statuses"] = []
@@ -1677,45 +1678,45 @@ async def callback_change_items_filter(callback: CallbackQuery, callback_data: c
     filter = data.get("items_filter") or default_filter("items")
 
     if st == 1:
-        if ItemStatuses.PENDING_APPROVAL in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.PENDING_APPROVAL)
+        if ItemStatus.PENDING_APPROVAL in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.PENDING_APPROVAL)
         else:
-            filter["statuses"].append(ItemStatuses.PENDING_APPROVAL)
+            filter["statuses"].append(ItemStatus.PENDING_APPROVAL)
     if st == 2:
-        if ItemStatuses.PENDING_MODERATION in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.PENDING_MODERATION)
+        if ItemStatus.PENDING_MODERATION in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.PENDING_MODERATION)
         else:
-            filter["statuses"].append(ItemStatuses.PENDING_MODERATION)
+            filter["statuses"].append(ItemStatus.PENDING_MODERATION)
     if st == 3:
-        if ItemStatuses.APPROVED in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.APPROVED)
+        if ItemStatus.APPROVED in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.APPROVED)
         else:
-            filter["statuses"].append(ItemStatuses.APPROVED)
+            filter["statuses"].append(ItemStatus.APPROVED)
     if st == 4:
-        if ItemStatuses.DECLINED in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.DECLINED)
+        if ItemStatus.DECLINED in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.DECLINED)
         else:
-            filter["statuses"].append(ItemStatuses.DECLINED)
+            filter["statuses"].append(ItemStatus.DECLINED)
     if st == 5:
-        if ItemStatuses.BLOCKED in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.BLOCKED)
+        if ItemStatus.BLOCKED in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.BLOCKED)
         else:
-            filter["statuses"].append(ItemStatuses.BLOCKED)
+            filter["statuses"].append(ItemStatus.BLOCKED)
     if st == 6:
-        if ItemStatuses.EXPIRED in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.EXPIRED)
+        if ItemStatus.EXPIRED in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.EXPIRED)
         else:
-            filter["statuses"].append(ItemStatuses.EXPIRED)
+            filter["statuses"].append(ItemStatus.EXPIRED)
     if st == 7:
-        if ItemStatuses.SOLD in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.SOLD)
+        if ItemStatus.SOLD in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.SOLD)
         else:
-            filter["statuses"].append(ItemStatuses.SOLD)
+            filter["statuses"].append(ItemStatus.SOLD)
     if st == 8:
-        if ItemStatuses.DRAFT in filter["statuses"]:
-            filter["statuses"].remove(ItemStatuses.DRAFT)
+        if ItemStatus.DRAFT in filter["statuses"]:
+            filter["statuses"].remove(ItemStatus.DRAFT)
         else:
-            filter["statuses"].append(ItemStatuses.DRAFT)
+            filter["statuses"].append(ItemStatus.DRAFT)
     if st == 9:
         filter["statuses"] = []
 
@@ -1782,7 +1783,7 @@ async def callback_sel_item_pr_status(callback: CallbackQuery, state: FSMContext
         item = require_state_item(data)
 
         from plbot.playerokbot import get_playerok_bot as plbot
-        pr_statuses = await pl_call(pl_account().get_item_priority_statuses, item.id, item.raw_price)
+        pr_statuses = await pl_call(pl_client().get_item_priority_statuses, item.id, item.raw_price)
         if not pr_statuses:
             raise Exception("❌ Playerok не вернул ни одного статуса приоритета для этого товара")
         await state.update_data(item_pr_statuses=pr_statuses)
@@ -1838,55 +1839,55 @@ async def callback_change_transactions_filter(callback: CallbackQuery, callback_
     filter = data.get("transactions_filter") or default_filter("transactions")
 
     if st == 1:
-        filter["status"] = TransactionStatuses.PENDING
+        filter["status"] = TransactionStatus.PENDING
     elif st == 2:
-        filter["status"] = TransactionStatuses.PROCESSING
+        filter["status"] = TransactionStatus.PROCESSING
     elif st == 3:
-        filter["status"] = TransactionStatuses.CONFIRMED
+        filter["status"] = TransactionStatus.CONFIRMED
     elif st == 4:
-        filter["status"] = TransactionStatuses.ROLLED_BACK
+        filter["status"] = TransactionStatus.ROLLED_BACK
     elif st == 5:
-        filter["status"] = TransactionStatuses.FAILED
+        filter["status"] = TransactionStatus.FAILED
     elif st == 6:
         filter["status"] = None
 
     if op == 1:
-        filter["operation"] = TransactionOperations.DEPOSIT
+        filter["operation"] = TransactionOperation.DEPOSIT
     elif op == 2:
-        filter["operation"] = TransactionOperations.BUY
+        filter["operation"] = TransactionOperation.BUY
     elif op == 3:
-        filter["operation"] = TransactionOperations.SELL
+        filter["operation"] = TransactionOperation.SELL
     elif op == 4:
-        filter["operation"] = TransactionOperations.ITEM_PREMIUM_PRIORITY
+        filter["operation"] = TransactionOperation.ITEM_PREMIUM_PRIORITY
     elif op == 5:
-        filter["operation"] = TransactionOperations.WITHDRAW
+        filter["operation"] = TransactionOperation.WITHDRAW
     elif op == 6:
-        filter["operation"] = TransactionOperations.MANUAL_BALANCE_INCREASE
+        filter["operation"] = TransactionOperation.MANUAL_BALANCE_INCREASE
     elif op == 7:
-        filter["operation"] = TransactionOperations.MANUAL_BALANCE_DECREASE
+        filter["operation"] = TransactionOperation.MANUAL_BALANCE_DECREASE
     elif op == 8:
-        filter["operation"] = TransactionOperations.REFERRAL_BONUS
+        filter["operation"] = TransactionOperation.REFERRAL_BONUS
     elif op == 9:
-        filter["operation"] = TransactionOperations.STEAM_DEPOSIT
+        filter["operation"] = TransactionOperation.STEAM_DEPOSIT
     elif op == 10:
         filter["operation"] = None
 
     if pr == 1:
-        filter["provider_id"] = TransactionProviderIds.LOCAL
+        filter["provider_id"] = TransactionProviderId.LOCAL
     elif pr == 2:
-        filter["provider_id"] = TransactionProviderIds.SBP
+        filter["provider_id"] = TransactionProviderId.SBP
     elif pr == 3:
-        filter["provider_id"] = TransactionProviderIds.BANK_CARD_RU
+        filter["provider_id"] = TransactionProviderId.BANK_CARD_RU
     elif pr == 4:
-        filter["provider_id"] = TransactionProviderIds.BANK_CARD_BY
+        filter["provider_id"] = TransactionProviderId.BANK_CARD_BY
     elif pr == 5:
-        filter["provider_id"] = TransactionProviderIds.BANK_CARD
+        filter["provider_id"] = TransactionProviderId.BANK_CARD
     elif pr == 6:
-        filter["provider_id"] = TransactionProviderIds.YMONEY
+        filter["provider_id"] = TransactionProviderId.YMONEY
     elif pr == 7:
-        filter["provider_id"] = TransactionProviderIds.USDT
+        filter["provider_id"] = TransactionProviderId.USDT
     elif pr == 8:
-        filter["provider_id"] = TransactionProviderIds.PENDING_INCOME
+        filter["provider_id"] = TransactionProviderId.PENDING_INCOME
     elif pr == 9:
         filter["provider_id"] = None
 
@@ -1945,9 +1946,9 @@ async def callback_change_reviews_filter(callback: CallbackQuery, callback_data:
     filter = data.get("reviews_filter") or default_filter("reviews")
 
     if st == 1:
-        filter["status"] = ReviewStatuses.APPROVED
+        filter["status"] = ReviewStatus.APPROVED
     elif st == 2:
-        filter["status"] = ReviewStatuses.DELETED
+        filter["status"] = ReviewStatus.DELETED
     elif st == 3:
         filter["status"] = None
 

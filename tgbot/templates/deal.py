@@ -1,50 +1,47 @@
 import textwrap
 import pytz
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from datetime import datetime, timedelta
 
-from playerokapi.types import ItemDeal
-from playerokapi.enums import ItemDealDirections, ItemDealStatuses, MessageTemplateTypes
+from playerokapi.models import Deal, DealDirection, DealStatus
 
 from core.text import esc
 from .. import callback_datas as calls
 
 
-def deal_text(deal: ItemDeal):
+def deal_text(deal: Deal):
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
+    user, item = deal.user, deal.item
+    username = user.username or "-" if user else "-"
+    username += " (Вы)" if user and user.id == plbot().account_id else ""
 
-    username = deal.user.username
-    username += " (Вы)" if deal.user.id == acc.id else ""
-
-    item_name = deal.item.name
-    item_image = deal.item.attachments[0].url if deal.item.attachments else None
+    item_name = item.name if item else "-"
+    item_image = item.attachments[0].url if item and item.attachments else None
     image_link = f' <a href="{esc(item_image)}">(Изображение)</a>' if item_image else ""
-    item_price = deal.item.price
+    item_price = item.price if item else "?"
 
     status_sym, status_str = "❔", "Неизвестен"
     status = deal.status
     if status:
-        if status == ItemDealStatuses.PAID:
+        if status == DealStatus.PAID:
             status_sym = "🟢"
             status_str = "Оплачен"
-        elif status == ItemDealStatuses.PENDING:
+        elif status == DealStatus.PENDING:
             status_sym = "🟡"
             status_str = "Ждёт отправки"
-        elif status == ItemDealStatuses.SENT:
+        elif status == DealStatus.SENT:
             status_sym = "🟣"
             status_str = "Продавец подтвердил"
-        elif status in (ItemDealStatuses.CONFIRMED, ItemDealStatuses.CONFIRMED_AUTOMATICALLY):
+        elif status in (DealStatus.CONFIRMED, DealStatus.CONFIRMED_AUTOMATICALLY):
             status_sym = "🔵"
             status_str = "Выполнен"
-        elif status == ItemDealStatuses.ROLLED_BACK:
+        elif status == DealStatus.ROLLED_BACK:
             status_sym = "🟠"
             status_str = "Возврат"
 
     data_str = ""
-    if deal.item.data_fields:
+    if item and item.data_fields:
         data_str = "<b>💾 Данные:</b>"
-        for df in deal.item.data_fields:
+        for df in item.data_fields:
             data_str += f"\n・ <b>{esc(df.label)}:</b> {esc(df.value)}"
     
     problem = ""
@@ -53,12 +50,7 @@ def deal_text(deal: ItemDeal):
         status_desc_str = f"<b>{esc(title)}</b>\n{esc(text)}" if text else esc(title)
         problem = f"\n\n<b>🤬 Проблема:</b> <blockquote>{status_desc_str}</blockquote>"
 
-    iso_dt = deal.created_at
-    if iso_dt.endswith("Z"):
-        iso_dt = iso_dt[:-1] + "+00:00"
-
-    dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-    date = dt.strftime("%d.%m %H:%M:%S")
+    date = deal.created_at.astimezone(pytz.timezone("Europe/Moscow")).strftime("%d.%m %H:%M:%S") if deal.created_at else "-"
     
     txt = textwrap.dedent(f"""
         <b>📄📋 Страница сделки</b>
@@ -70,7 +62,7 @@ def deal_text(deal: ItemDeal):
     return txt
 
 
-def deal_kb(deal: ItemDeal, last_page=0):
+def deal_kb(deal: Deal, last_page=0):
     rows = [
         [
         InlineKeyboardButton(text="⬅️ Назад", callback_data=calls.DealsPagination(page=last_page).pack()),
@@ -78,24 +70,27 @@ def deal_kb(deal: ItemDeal, last_page=0):
         ]
     ]
     
-    if deal.direction == ItemDealDirections.OUT:
+    if deal.direction == DealDirection.OUT:
         sent_btn = InlineKeyboardButton(
             text="☑️ Подтвердить", 
             callback_data=calls.ChangeDealStatus(id=deal.id, st="SENT").pack()
         )
-        rows.insert(0, [
-            InlineKeyboardButton(text="🛍️ Товар", callback_data=calls.ItemPage(id=deal.item.id).pack()),
-            InlineKeyboardButton(text="💬 Чат", callback_data=calls.ChatPage(id=deal.chat.id).pack())
-        ])
+        links = []
+        if deal.item:
+            links.append(InlineKeyboardButton(text="🛍️ Товар", callback_data=calls.ItemPage(id=deal.item.id).pack()))
+        if deal.chat:
+            links.append(InlineKeyboardButton(text="💬 Чат", callback_data=calls.ChatPage(id=deal.chat.id).pack()))
+        if links:
+            rows.insert(0, links)
 
-        if deal.status != ItemDealStatuses.ROLLED_BACK:
+        if deal.status != DealStatus.ROLLED_BACK:
             rows.insert(0, [InlineKeyboardButton(
                 text="📦 Возврат", 
                 callback_data=calls.ChangeDealStatus(id=deal.id, st="ROLLED_BACK").pack()
             )])
-            if deal.status == ItemDealStatuses.PAID:
+            if deal.status == DealStatus.PAID:
                 rows[0].insert(0, sent_btn)
-        elif deal.status == ItemDealStatuses.PAID:
+        elif deal.status == DealStatus.PAID:
             rows.insert(0, [sent_btn])
 
         rows.insert(-1, [InlineKeyboardButton(
@@ -103,25 +98,26 @@ def deal_kb(deal: ItemDeal, last_page=0):
             url=f"https://playerok.com/deals/{deal.id}"
         )]) 
     else:
-        if deal.status in (ItemDealStatuses.CONFIRMED, ItemDealStatuses.CONFIRMED_AUTOMATICALLY, ItemDealStatuses.ROLLED_BACK):
-            mt_status = MessageTemplateTypes.FINISHED_DEAL_PROBLEM.value
+        if deal.status in (DealStatus.CONFIRMED, DealStatus.CONFIRMED_AUTOMATICALLY, DealStatus.ROLLED_BACK):
+            mt_status = 1
         else:
-            mt_status = MessageTemplateTypes.ACTIVE_DEAL_PROBLEM.value
+            mt_status = 0
             
         problem_btn = InlineKeyboardButton(
             text="🤬 Сообщить о проблеме", 
             callback_data=calls.SelMessageTemplatePagination(id=deal.id, type=mt_status, page=0).pack()
         )
         rows.insert(0, [InlineKeyboardButton(
-            text="💬 Чат", 
-            callback_data=calls.ChatPage(id=deal.chat.id).pack()
-        )])
-        rows[0].insert(0, InlineKeyboardButton(
             text="📋 Открыть на сайте", 
             url=f"https://playerok.com/deals/{deal.id}"
-        )) 
+        )])
+        if deal.chat:
+            rows[0].append(InlineKeyboardButton(
+                text="💬 Чат", 
+                callback_data=calls.ChatPage(id=deal.chat.id).pack()
+            ))
         
-        if deal.status == ItemDealStatuses.SENT:
+        if deal.status == DealStatus.SENT:
             rows.insert(0, [InlineKeyboardButton(
                 text="☑️ Подтвердить", 
                 callback_data=calls.ChangeDealStatus(id=deal.id, st="CONFIRMED").pack()

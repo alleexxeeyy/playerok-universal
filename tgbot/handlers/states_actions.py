@@ -9,7 +9,7 @@ from core.text import esc
 from .. import templates as templ
 from .. import states
 from ..helpful import throw_float_message, MessageCallback
-from ..helpful import pl_call, pl_account, pl_bot
+from ..helpful import pl_call, pl_client
 
 from ..callback_handlers.page import callback_chat_page
 from ..callback_handlers.actions_other import (
@@ -65,9 +65,8 @@ async def _send_mess(message: types.Message, state: FSMContext):
     data = await state.get_data()
     chat_id = data.get("chat_id")
 
-    from plbot.playerokbot import get_playerok_bot as plbot
-    acc = pl_account()
-    chat = await pl_call(pl_bot().get_chat_by_id, chat_id)
+    acc = pl_client()
+    chat = await pl_call(acc.get_chat, chat_id)
 
     parts = await _collect_album(message) if message.photo and message.media_group_id else [message]
     text = message.text or next((m.caption for m in parts if m.caption), None)
@@ -249,8 +248,7 @@ async def handler_waiting_for_items_game_name(message: types.Message, state: FSM
         name = message.text
         await state.update_data(game_name=name)
 
-        from plbot.playerokbot import get_playerok_bot as plbot
-        games = (await pl_call(pl_account().get_games, name=name)).games
+        games = (await pl_call(pl_client().get_games, name=name)).items
         await state.update_data(games=games)
         
         await throw_float_message(
@@ -378,8 +376,7 @@ async def handler_waiting_for_reviews_game_name(message: types.Message, state: F
         name = message.text
         await state.update_data(game_name=name)
 
-        from plbot.playerokbot import get_playerok_bot as plbot
-        games = (await pl_call(pl_account().get_games, name=name)).games
+        games = (await pl_call(pl_client().get_games, name=name)).items
         await state.update_data(games=games)
         
         await throw_float_message(

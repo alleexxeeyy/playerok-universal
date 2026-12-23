@@ -2,8 +2,7 @@ import math
 import textwrap
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import Item
-from playerokapi.enums import ItemStatuses
+from playerokapi.models import Item, ItemStatus
 from utils import strip_html
 
 from core.text import esc
@@ -18,28 +17,28 @@ def _get_item_info(item: Item):
     status_sym, status_str = "❔", "Неизвестен"
     status = item.status
     if status:
-        if status == ItemStatuses.PENDING_APPROVAL:
+        if status == ItemStatus.PENDING_APPROVAL:
             status_sym = "🟡"
             status_str = "Ожидает принятия"
-        elif status == ItemStatuses.PENDING_MODERATION:
+        elif status == ItemStatus.PENDING_MODERATION:
             status_sym = "🔵"
             status_str = "На модерации"
-        elif status == ItemStatuses.APPROVED:
+        elif status == ItemStatus.APPROVED:
             status_sym = "🟢"
             status_str = "Активен"
-        elif status == ItemStatuses.DECLINED:
+        elif status == ItemStatus.DECLINED:
             status_sym = "🔴"
             status_str = "Отклонён"
-        elif status == ItemStatuses.BLOCKED:
+        elif status == ItemStatus.BLOCKED:
             status_sym = "⛔"
             status_str = "Заблокирован"
-        elif status == ItemStatuses.EXPIRED:
+        elif status == ItemStatus.EXPIRED:
             status_sym = "🟠"
             status_str = "Истёкший"
-        elif status == ItemStatuses.SOLD:
+        elif status == ItemStatus.SOLD:
             status_sym = "⚫"
             status_str = "Продан"
-        elif status == ItemStatuses.DRAFT:
+        elif status == ItemStatus.DRAFT:
             status_sym = "⚪"
             status_str = "Черновик"
 
@@ -114,7 +113,7 @@ def items_kb(items: list[Item], page=0):
         rows.append(buttons_row)
 
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
+    acc = plbot().me
 
     rows.append([
         InlineKeyboardButton(text="✨ Фильтр", callback_data="items_filter"),

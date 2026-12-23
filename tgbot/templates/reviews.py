@@ -4,37 +4,36 @@ import textwrap
 from datetime import datetime, timedelta
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from playerokapi.types import Review
-from playerokapi.enums import ReviewStatuses
+from playerokapi.models import Review, ReviewStatus
 
 from core.text import esc
 from .. import callback_datas as calls
 
 
 def _get_review_info(review: Review):
-    username = review.creator.username
+    username = review.creator.username if review.creator else "-"
     rating = "⭐" * (review.rating or 5)
     
     text = esc(review.text[:64] + ("..." if len(review.text) > 64 else "")) if review.text else "<i>Без текста</i>"
-    item_name = review.deal.item.name[:48] + ("..." if len(review.deal.item.name) > 48 else "")
+    item_name = (review.deal.item.name if review.deal and review.deal.item else None) or "-"
+    item_name = item_name[:48] + ("..." if len(item_name) > 48 else "")
 
+    status_sym, status_str = "❔", "Неизвестен"
     status = review.status
     if status:
-        if status == ReviewStatuses.APPROVED:
+        if status == ReviewStatus.APPROVED:
             status_sym = "🟢"
             status_str = "Активен"
-        elif status == ReviewStatuses.DELETED:
+        elif status == ReviewStatus.DELETED:
             status_sym = "🔴"
             status_str = "Удалён"
 
-    iso_dt = review.created_at
-    if iso_dt.endswith("Z"):
-        iso_dt = iso_dt[:-1] + "+00:00"
 
     now = datetime.now().astimezone(pytz.timezone("Europe/Moscow"))
-    dt = datetime.fromisoformat(iso_dt).astimezone(pytz.timezone("Europe/Moscow"))
-    strf = "%H:%M:%S" if now - dt <= timedelta(days=1) else "%d.%m %H:%M:%S"
-    date = dt.strftime(strf)
+    date = "-"
+    if review.created_at:
+        dt = review.created_at.astimezone(pytz.timezone("Europe/Moscow"))
+        date = dt.strftime("%H:%M:%S" if now - dt <= timedelta(days=1) else "%d.%m %H:%M:%S")
 
     return username, rating, text, item_name, status_sym, status_str, date
 
@@ -60,7 +59,7 @@ def reviews_text(reviews: list[Review], page=0):
         )
 
     from plbot.playerokbot import get_playerok_bot as plbot
-    total = plbot().account.profile.reviews_count
+    total = plbot().me.reviews_count
 
     reviews_frmtd = reviews_frmtd.strip()
     if not reviews_frmtd:
@@ -113,7 +112,7 @@ def reviews_kb(reviews: list[Review], page=0):
         rows.append(buttons_row)
 
     from plbot.playerokbot import get_playerok_bot as plbot
-    acc = plbot().account
+    acc = plbot().me
 
     rows.append([
         InlineKeyboardButton(text="✨ Фильтр", callback_data="reviews_filter"),
@@ -132,7 +131,7 @@ def reviews_float_text(placeholder):
     from plbot.playerokbot import get_playerok_bot as plbot
 
     txt = textwrap.dedent(f"""
-        <b>🌟 Отзывы</b> ({plbot().account.profile.reviews_count})
+        <b>🌟 Отзывы</b> ({plbot().me.reviews_count})
         \n{placeholder}
     """)
     return txt

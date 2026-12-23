@@ -136,12 +136,21 @@ async def notify(callback: CallbackQuery, text: str, alert: bool = False) -> Non
 def pl_bot():
     from plbot.playerokbot import get_playerok_bot
     bot = get_playerok_bot()
-    if bot is None or getattr(bot, "account", None) is None:
+    if bot is None or getattr(bot, "client", None) is None:
         raise Exception("❌ Аккаунт Playerok ещё не подключён — дождитесь запуска бота или проверьте раздел «Авторизация»")
     return bot
 
 
+def pl_client():
+    # клиент 2.0 без await — его методы зовём через pl_call, в отдельном потоке
+    client = pl_bot().sync_client
+    if client is None:
+        raise Exception("❌ Аккаунт Playerok ещё не подключён — дождитесь запуска бота или проверьте раздел «Авторизация»")
+    return client
+
+
 def pl_account():
+    # старый Account для плагинов на PlayerokAPI 1.x, ядро им не пользуется
     return pl_bot().account
 
 
@@ -240,11 +249,12 @@ async def resolve_item_lines(lines: list[str]) -> tuple[list[dict], list[str]]:
     from plbot.playerokbot import get_playerok_bot
     from utils import resolve_item_refs
 
-    account = getattr(get_playerok_bot(), "account", None)
-    if not account:
+    bot = get_playerok_bot()
+    client = bot.sync_client if getattr(bot, "client", None) is not None else None
+    if client is None:
         raise Exception("❌ Аккаунт Playerok ещё не подключён, попробуйте позже")
 
-    return await asyncio.to_thread(resolve_item_refs, account, lines)
+    return await asyncio.to_thread(resolve_item_refs, client, lines)
 
 
 def _item_errors_block(errors: list[str]) -> str:

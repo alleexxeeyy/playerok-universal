@@ -1,14 +1,16 @@
 import asyncio
 import copy
 import time
+import weakref
 from colorama import Fore
 from html import escape
 from logging import getLogger
 from threading import Lock
 
-from playerokapi.enums import EventTypes, ItemDealDirections, ItemDealStatuses
-from playerokapi.exceptions import RequestPlayerokError
-from playerokapi.listener.events import NewDealEvent
+from playerokapi.dispatcher import NewDealEvent
+from playerokapi.enums import EventTypes
+from playerokapi.errors import GraphQLError
+from playerokapi.models import DealDirection, DealStatus
 from settings import Settings as sett
 from utils import item_matches_binding
 from core import deals
@@ -21,6 +23,7 @@ REQUEST_PAUSE = 0.5
 TRIES = 3 # столько раз отдаём сделку плагину, если он её не взял, потом пишем продавцу
 CLOSED = ("SENT", "CONFIRMED", "CONFIRMED_AUTOMATICALLY", "ROLLED_BACK")
 _warned = set()
+_routers = weakref.WeakSet() # приём сделок из роутеров 2.0, остальным плагинам — события 1.x
 
 
 def handlers():
@@ -31,8 +34,10 @@ def handlers():
         if not getattr(module, "enabled", False):
             continue
         for router in getattr(module, "playerok_routers", ()):
-            if getattr(router, "fulfillment", None):
-                registered[module._dir_name] = router.fulfillment
+            fn = getattr(router, "fulfillment", None)
+            if fn:
+                registered[module._dir_name] = fn
+                _routers.add(fn)
         for handler in (module.playerok_event_handlers or {}).get(EventTypes.NEW_DEAL, []):
             if getattr(handler, "matches_item", None):
                 registered[module._dir_name] = handler
@@ -110,6 +115,18 @@ def name_of(value):
     return getattr(value, "name", value)
 
 
+def is_v2(fn) -> bool:
+    return fn in _routers
+
+
+def plugin_event(fn, bot, deal, chat, event=None):
+    # плагин получает объекты того API, на котором написан
+    if fn in _routers:
+        return event if event is not None else NewDealEvent(deal=deal, chat=chat, client=bot.client)
+    from core.legacy import legacy_deal_event, legacy_event
+    return legacy_event(event) if event is not None else legacy_deal_event(deal, chat)
+
+
 def deal_link(deal_id):
     return f'<a href="https://playerok.com/deal/{escape(deal_id)}">сделке</a>'
 
@@ -139,7 +156,7 @@ class Fulfillment:
         self.next_scan = 0
 
     def seller(self):
-        seller = self.bot.account.id
+        seller = self.bot.account_id
         if not seller:
             raise ValueError("Нет аккаунта Playerok")
         return str(seller)
@@ -155,22 +172,22 @@ class Fulfillment:
         deals.clean()
         warn_unknown()
 
-    def load(self, deal_id):
-        deal = self.bot.account.get_deal(deal_id)
+    async def load(self, deal_id):
+        deal = await self.bot.call(self.bot.client.get_deal(deal_id))
         if not deal or deal.id != deal_id:
             raise ValueError("Playerok не вернул сделку")
         return deal
 
-    def item(self, deal):
+    async def item(self, deal):
         if not deal.item or not deal.item.id:
             raise ValueError("Нет товара сделки")
         try:
-            item = self.bot.account.get_item(deal.item.id)
-        except RequestPlayerokError as e:
-            if e.error_code != "NOT_FOUND":
+            item = await self.bot.call(self.bot.client.get_item(deal.item.id))
+        except GraphQLError as e:
+            if e.code != "NOT_FOUND":
                 raise
             # при покупке Playerok копирует товар, и по id копия не открывается — берём её из самой сделки
-            item = self.load(deal.id).item
+            item = (await self.load(deal.id)).item
         if not item or item.id != deal.item.id or not item.name:
             raise ValueError("Не удалось загрузить товар сделки")
         return item
@@ -184,7 +201,7 @@ class Fulfillment:
             return False
         if name_of(deal.status) == "ROLLED_BACK" or deal.has_problem:
             return False
-        if not deal.user or deal.user.id == seller or self.bot.is_blacklisted_event(NewDealEvent(deal, deal.chat)):
+        if not deal.user or deal.user.id == seller or self.bot.is_blacklisted_deal(deal):
             return False
         return deals.claim(seller, deal.id, plugin)
 
@@ -225,7 +242,7 @@ class Fulfillment:
             if not registered or name_of(deal.direction) == "IN" or not deal.user or deal.user.id == seller:
                 return
             try:
-                deal.item = await asyncio.to_thread(self.item, deal)
+                deal.item = await self.item(deal)
                 event._item_loaded = True
                 selected, problem = select(deal.item)
             except Exception as e:
@@ -251,27 +268,33 @@ class Fulfillment:
             return
         name, fn = selected
         if hasattr(fn, "recovery"):
-            await self.deliver(self.seller(), name, fn, event.deal, event.chat, live=True)
+            await self.deliver(self.seller(), name, fn, event.deal, event.chat, live=True, event=event)
         else:
             try:
-                await fn(self.bot, event) # плагин без своей истории получает сделку как в 1.x
+                await self.run(fn, plugin_event(fn, self.bot, event.deal, event.chat, event)) # плагин без своей истории — как в 1.x
             finally:
                 # если его выключат, сделку не должен взять другой плагин
                 await asyncio.to_thread(deals.add, self.seller(), event.deal.id, plugin=name, item=event.deal.item.id, state="done")
 
-    async def deliver(self, seller, name, fn, deal, chat, new=False, live=False):
+    async def run(self, fn, event):
+        if fn in _routers:
+            # плагин 2.0 — в loop движка: к нему привязан event.client, а обход сделок идёт в своём потоке
+            return await self.bot.call(fn(self.bot, event))
+        return await fn(self.bot, event)
+
+    async def deliver(self, seller, name, fn, deal, chat, new=False, live=False, event=None):
         key = seller, deal.id
         with self.lock:
             if key in self.busy:
                 return
             self.busy.add(key)
         try:
-            await self._deliver(seller, name, fn, deal, chat, new, live)
+            await self._deliver(seller, name, fn, deal, chat, new, live, event)
         finally:
             with self.lock:
                 self.busy.discard(key)
 
-    async def _deliver(self, seller, name, fn, deal, chat, new, live):
+    async def _deliver(self, seller, name, fn, deal, chat, new, live, event):
         row = await asyncio.to_thread(deals.get, seller, deal.id)
         if row is None:
             state = "waiting"
@@ -312,13 +335,12 @@ class Fulfillment:
             return
         if not licensed or self.stopped(seller):
             return
-        event = NewDealEvent(deal, chat)
-        if self.bot.is_blacklisted_event(event):
+        if self.bot.is_blacklisted_deal(deal, chat):
             await asyncio.to_thread(deals.change, seller, deal.id, state, "skipped")
             return
         failed = False
         try:
-            await fn(self.bot, event)
+            await self.run(fn, plugin_event(fn, self.bot, deal, chat, event))
         except Exception as e:
             failed = True
             logger.error(f"{Fore.LIGHTRED_EX}Плагин {name} не принял сделку {deal.id}: {Fore.WHITE}{e}")
@@ -355,14 +377,14 @@ class Fulfillment:
             return False, "Заявка уже обработана или сменился аккаунт"
         fields = {}
         if approve:
-            deal = await asyncio.to_thread(self.load, deal_id)
+            deal = await self.load(deal_id)
             if name_of(deal.status) != "PAID" or deal.has_problem or name_of(deal.direction) != "OUT":
                 return False, "Сделка закрыта или по ней открыта жалоба"
             if row.get("chat") and (not deal.chat or str(deal.chat.id) != row["chat"]):
                 return False, "Изменился чат сделки"
             if not deal.item or state == "review" and deal.item.id != row.get("item"):
                 return False, "Изменился товар сделки"
-            selected, problem = select(await asyncio.to_thread(self.item, deal))
+            selected, problem = select(await self.item(deal))
             if state == "conflict":
                 if problem:
                     return False, problem
@@ -374,7 +396,7 @@ class Fulfillment:
                 fields = {"plugin": selected[0], "item": deal.item.id, "reason": "", "tries": 0}
             elif problem or not selected or selected[0] != row.get("plugin"):
                 return False, "Товар больше не выдаёт этот плагин. Проверьте привязки и включённые плагины"
-            if self.bot.is_blacklisted_event(NewDealEvent(deal, deal.chat)):
+            if self.bot.is_blacklisted_deal(deal):
                 return False, "Покупатель в чёрном списке"
         if seller != self.seller() or not await asyncio.to_thread(deals.change, seller, deal_id, state, "approved" if approve else "skipped", **fields):
             return False, "Заявка уже обработана или сменился аккаунт"
@@ -418,7 +440,7 @@ class Fulfillment:
                     return
         self.later[deal_id] = time.monotonic() + RETRY_INTERVAL
         await asyncio.sleep(REQUEST_PAUSE)
-        deal = await asyncio.to_thread(self.load, deal_id)
+        deal = await self.load(deal_id)
         if await self.recover(seller, deal, row) is False:
             self.later[deal_id] = float("inf")
 
@@ -429,7 +451,7 @@ class Fulfillment:
         if name_of(deal.status) in CLOSED:
             missed = row and row.get("state") in ("waiting", "approved")
             if row and row.get("state") == "lookup" and name_of(deal.status) != "ROLLED_BACK":
-                missed = any(select(await asyncio.to_thread(self.item, deal)))
+                missed = any(select(await self.item(deal)))
             if missed and name_of(deal.status) != "ROLLED_BACK":
                 # плагин сделку так и не взял, а её уже закрыли (например, автоподтверждение) — товар мог не уйти
                 await self.warn(seller, deal, "Сделку закрыли до того, как плагин выдал товар", retry=False)
@@ -442,7 +464,7 @@ class Fulfillment:
         if row and row.get("chat") and deal.chat and row["chat"] != str(deal.chat.id):
             await self.warn(seller, deal, "Изменился чат сделки", retry=False)
             return
-        deal.item = await asyncio.to_thread(self.item, deal)
+        deal.item = await self.item(deal)
         selected, problem = select(deal.item)
         if problem:
             # сделку из lookup бот уже обработал сам: поштучный товар мог уйти покупателю
@@ -483,11 +505,11 @@ class Fulfillment:
             return
         cursors = set()
         while not self.stopped(seller):
-            page = await asyncio.to_thread(self.bot.account.get_deals, statuses=[ItemDealStatuses.PAID],
-                                           direction=ItemDealDirections.OUT, count=24, after_cursor=self.cursor)
+            page = await self.bot.call(self.bot.client.get_deals(statuses=[DealStatus.PAID], direction=DealDirection.OUT,
+                                                                 count=24, after_cursor=self.cursor))
             if not page or not page.page_info:
                 return
-            for short in page.deals:
+            for short in page.items:
                 if self.stopped(seller):
                     return
                 await self.check(seller, short.id, recovery)

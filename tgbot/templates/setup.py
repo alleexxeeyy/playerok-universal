@@ -23,7 +23,7 @@ def setup_text(problem: dict | None, placeholder: str = None):
         hint = "\n\n<b>(?)</b> Если это сбой сети — бот сам проверит связь ещё раз через 5 минут." if problem.get("transient") else ""
         txt += f"\n<b>⚠️ Работа с Playerok остановлена:</b> <blockquote>{problem['text']}{hint}</blockquote>\n"
     txt += (
-        f"\n<b>🍪 Cookie-данные:</b> {'указаны' if api['cookies'] else '❌ Не указаны'}"
+        f"\n<b>🔑 API-ключ:</b> {'указан' if api.get('api_key') or api['cookies'] else '❌ Не указан'}"
         f"\n<b>🎩 User Agent:</b> {'указан' if api['user_agent'] else 'не указан'}"
         f"\n<b>🌐 Прокси:</b> {mask_proxy(api['proxy']) if api['proxy'] else 'не указан'}"
     )
@@ -35,7 +35,7 @@ def setup_text(problem: dict | None, placeholder: str = None):
 def setup_kb():
     api = sett.get("config")["playerok"]["api"]
     rows = [
-        [InlineKeyboardButton(text="🍪 Cookie-данные", callback_data="setup_cookies")],
+        [InlineKeyboardButton(text="🔑 API-ключ", callback_data="setup_cookies")],
         [
             InlineKeyboardButton(text="🎩 User Agent", callback_data="setup_user_agent"),
             InlineKeyboardButton(text="🌐 Прокси", callback_data="setup_proxy")
@@ -53,13 +53,12 @@ def _with_error(txt: str, error: str | None) -> str:
 
 def setup_cookies_text(step: int = None, error: str = None):
     return _with_error(
-        f"{_step(step)}🍪 Отправьте <b>Cookie-данные</b> аккаунта Playerok"
-        "\n<blockquote>1. Войдите в свой аккаунт на playerok.com в браузере"
-        "\n2. Установите расширение <b>Cookie-Editor</b>"
-        "\n3. Откройте его на сайте Playerok → <b>Export</b> → <b>Header String</b>"
-        "\n4. Пришлите скопированный текст сюда (или .txt файлом)</blockquote>"
-        "\n\n🚪 Не нажимайте «Выйти» на сайте — иначе куки бота перестанут работать. Пользоваться сайтом в этом браузере можно"
-        "\n🔐 Сообщение с куками бот сразу удалит из чата",
+        f"{_step(step)}🔑 Отправьте <b>API-ключ</b> аккаунта Playerok"
+        "\n<blockquote>1. Войдите в Playerok"
+        "\n2. Откройте «API-ключи»"
+        "\n3. Выпустите ключ и пришлите сюда его значение</blockquote>"
+        "\n\n🔐 Ключ виден только один раз и даёт доступ от имени аккаунта."
+        "\nСообщение с ключом бот сразу удалит из чата",
         error
     )
 

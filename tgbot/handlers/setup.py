@@ -9,6 +9,8 @@ from core import startup
 from core.access import is_signed, is_private
 from utils import (
     check_cookies,
+    check_api_key,
+    normalize_api_key,
     is_user_agent_valid,
     is_proxy_valid,
     is_proxy_alive,
@@ -206,7 +208,7 @@ async def handler_setup_cookies(message: types.Message, state: FSMContext):
     if await _is_command(message, state):
         return
     try:
-        str_cookies = "".join(await extract_lines(message)).strip()
+        api_key = "".join(await extract_lines(message)).strip()
     except Exception as e:
         return await ask_cookies(message, state, error=e)
     finally:
@@ -215,13 +217,14 @@ async def handler_setup_cookies(message: types.Message, state: FSMContext):
         except Exception:
             pass
 
-    if not check_cookies(str_cookies):
+    if not check_api_key(api_key):
         return await ask_cookies(
             message, state,
-            error="❌ Это не похоже на Cookie-данные Playerok — нужен формат Header String, в нём есть token=... или refresh=..."
+            error="❌ Это не похоже на API-ключ Playerok"
         )
 
-    _set_api("cookies", str_cookies)
+    _set_api("api_key", normalize_api_key(api_key))
+    _set_api("cookies", "")
     await _next_step(message, state, "cookies")
 
 

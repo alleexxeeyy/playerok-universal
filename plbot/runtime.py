@@ -150,7 +150,8 @@ class PlayerokRuntime:
             except RuntimeError: pass # движок останавливают
 
         client = Client(
-            cookies=api["cookies"],
+            cookies="" if api.get("api_key") else None,
+            api_key=api.get("api_key"),
             user_agent=api["user_agent"] or None,
             proxy=normalize_proxy(api["proxy"]) or None,
             timeout=api["requests_timeout"] or 30,

@@ -117,6 +117,7 @@ class BaseClient:
         self,
         token: str | None = None,
         cookies: str | dict[str, str] | None = None,
+        api_key: str | None = None,
         user_agent: str | None = None,
         proxy: str | None = None,
         timeout: float = 15,
@@ -128,12 +129,12 @@ class BaseClient:
         jar = {k: v for k, v in parse_cookies(cookies).items() if v} if cookies else {}
         if token and not jar.get("token"):
             jar["token"] = token
-        # при входе по новой схеме Playerok хватит и refresh: access клиент получит сам
-        if not any(jar.get(name) for name in ("token", "refresh", "access")):
-            raise TypeError("Нужен token: передайте его параметром token или в cookies (подойдут и куки access/refresh)")
+        if not api_key and not any(jar.get(name) for name in ("token", "refresh", "access")):
+            raise TypeError("Нужен api_key или token/cookie-данные")
 
         self._transport = Transport(
             cookies=jar,
+            api_key=api_key,
             user_agent=user_agent,
             proxy=proxy,
             timeout=timeout,

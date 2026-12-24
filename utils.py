@@ -664,7 +664,8 @@ def create_pl_account() -> Account:
     api = sett.get("config")["playerok"]["api"]
     _pl_cookies_base = api["cookies"]
     account = Account(
-        cookies=api["cookies"],
+        cookies=None if api.get("api_key") else api["cookies"],
+        api_key=api.get("api_key"),
         user_agent=api["user_agent"],
         requests_timeout=api["requests_timeout"],
         proxy=normalize_proxy(api["proxy"]) or None,
@@ -1004,11 +1005,23 @@ def is_proxy_alive(proxy: str, url: str = "https://playerok.com", timeout: int =
         return False
 
 
+def normalize_api_key(value: str) -> str:
+    value = (value or "").strip()
+    if value.lower().startswith("bearer "):
+        value = value[7:].strip()
+    return value
+
+
+def check_api_key(value: str) -> bool:
+    value = normalize_api_key(value)
+    return bool(value) and len(value) <= 2048 and all(not ch.isspace() for ch in value)
+
+
 def diagnose_playerok() -> dict | None:
     api = sett.get("config")["playerok"]["api"]
 
-    if not api["cookies"]:
-        return {"code": "no_cookies", "text": "Не указаны Cookie-данные аккаунта Playerok", "transient": False}
+    if not api.get("api_key"):
+        return {"code": "no_api_key", "text": "Не указан API-ключ аккаунта Playerok", "transient": False}
 
     if api["proxy"] and not is_proxy_alive(api["proxy"]):
         return {"code": "proxy", "text": "Прокси для Playerok не отвечает", "transient": True}
@@ -1019,6 +1032,12 @@ def diagnose_playerok() -> dict | None:
     except FutureTimeout:
         return {"code": "server", "text": f"Playerok не ответил за {DIAGNOSE_TIMEOUT} сек", "transient": True}
     except UnauthorizedError:
+        if api.get("api_key"):
+            return {
+                "code": "api_key",
+                "text": "Playerok не принял API-ключ — проверьте срок действия и отозван ли ключ",
+                "transient": False
+            }
         return {
             "code": "cookies",
             "text": "Playerok не принял Cookie-данные — скорее всего, они устарели. Скопируйте свежие из браузера, где вы вошли в аккаунт",

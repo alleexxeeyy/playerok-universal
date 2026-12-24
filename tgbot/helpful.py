@@ -312,6 +312,9 @@ def known_secrets() -> list[str]:
     try:
         config = sett.get("config")
         secrets = [config["telegram"]["api"]["token"]]
+        if config["playerok"]["api"].get("api_key"):
+            api_key = config["playerok"]["api"]["api_key"].strip()
+            secrets.append(api_key.removeprefix("Bearer ").strip())
         secrets += _proxy_secrets(config["telegram"]["api"]["proxy"]) + _proxy_secrets(config["playerok"]["api"]["proxy"])
         for part in (config["playerok"]["api"]["cookies"] or "").split(";"):
             name, _, value = part.strip().partition("=")

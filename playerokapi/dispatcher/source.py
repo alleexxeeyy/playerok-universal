@@ -387,9 +387,12 @@ class EventSource:
             "origin": "https://playerok.com",
             "pragma": "no-cache",
             "sec-websocket-protocol": "graphql-transport-ws",
-            "cookie": transport.cookie_header,
             "user-agent": transport.user_agent
         }
+        if transport.api_key:
+            headers["authorization"] = f"Bearer {transport.api_key}"
+        else:
+            headers["cookie"] = transport.cookie_header
         return await asyncio.wait_for(
             self._ws_session.ws_connect(WS_URL, headers=headers, timeout=self.connect_timeout),
             self.connect_timeout + 5
@@ -461,10 +464,10 @@ class EventSource:
         frames: asyncio.Queue = asyncio.Queue()
         self._frames = frames
         self._spawn(self._reader(self._ws, frames), conn=True)
-        await self._send({
-            "type": "connection_init",
-            "payload": {"x-gql-op": "ws-subscription", "x-gql-path": "/chats/[id]", "x-timezone-offset": -180}
-        })
+        payload = {"x-gql-op": "ws-subscription", "x-gql-path": "/chats/[id]", "x-timezone-offset": -180}
+        if self._transport.api_key:
+            payload["Authorization"] = f"Bearer {self._transport.api_key}"
+        await self._send({"type": "connection_init", "payload": payload})
         ack_deadline = time.monotonic() + self.connect_timeout
 
         awaiting_pong = False

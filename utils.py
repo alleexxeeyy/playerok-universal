@@ -906,30 +906,55 @@ def configure_telegram() -> str:
             time.sleep(delay)
 
 
-def print_owner_link(bot_username: str):
-    from core.access import get_signed_users, get_owner_link, is_legacy_password_login
+def print_owner_login():
+    from core.access import get_signed_users
 
     if get_signed_users():
         return
 
     from core.console import print_panel, flush_console
 
-    link = get_owner_link(bot_username)
+    password = sett.get("config")["telegram"]["bot"]["password"]
     body = (
-        f"Перейдите по ссылке ниже и нажмите «Запустить» — бот запомнит вас как владельца.\n"
-        f"{Fore.LIGHTBLACK_EX}Ссылка одноразовая. Дальше вся настройка — прямо в Telegram боте."
+        f"Откройте бота в Telegram и отправьте /start.\n"
+        f"{Fore.LIGHTBLACK_EX}Войдите по ключу-паролю из конфигурации."
     )
-    if is_legacy_password_login():
-        body += f"\n{Fore.LIGHTBLACK_EX}Или войдите в бота со своим старым паролем — сработает один раз."
-    # печатаем мимо логгера: latest.log пересылают разработчику, а по ссылке можно стать владельцем
-    print_panel(f"{Fore.CYAN}🔗 Откройте Telegram бота", body, color="bright_cyan", width=80)
-    flush_console() # консоль пишет свой поток — иначе ссылка встала бы над рамкой
-    print(f"\n  {Fore.LIGHTWHITE_EX}{link}{Fore.RESET}\n") # вне рамки: перенос внутри неё ломает копирование ссылки
+    print_panel(f"{Fore.CYAN}🔑 Вход по паролю", body, color="bright_cyan", width=80)
+    flush_console()
+    if password:
+        print(f"\n  {Fore.LIGHTWHITE_EX}Ключ-пароль задан в bot_settings/config.json{Fore.RESET}\n")
 
 
 def configure_config():
     bot_username = configure_telegram()
-    print_owner_link(bot_username)
+    if not sett.get("config")["telegram"]["bot"]["signed_users"]:
+        password = sett.get("config")["telegram"]["bot"]["password"]
+        if not is_password_valid(password or ""):
+            if sys.stdin.isatty():
+                from core.console import print_panel, print_line
+                while True:
+                    print_panel(
+                        f"{Fore.CYAN}🔑 Задайте пароль для входа",
+                        "Пароль привязывает владельца, который введёт его первым.",
+                        color="yellow", width=72
+                    )
+                    password = _read_console()
+                    if is_password_valid(password):
+                        with sett.edit("config") as config:
+                            config["telegram"]["bot"]["password"] = password
+                        print_line(f"{Fore.YELLOW}Пароль входа сохранён")
+                        break
+                    print_line(
+                        f"{Fore.LIGHTRED_EX}Пароль должен содержать 6–64 символа и не быть распространённым",
+                        logging.ERROR
+                    )
+            else:
+                password = os.environ.get("TELEGRAM_BOT_PASSWORD", "")
+                if not is_password_valid(password):
+                    _exit_not_configured("Не задан пароль входа Telegram бота.")
+                with sett.edit("config") as config:
+                    config["telegram"]["bot"]["password"] = password
+    print_owner_login()
     return bot_username
 
 

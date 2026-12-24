@@ -1,5 +1,5 @@
 from aiogram import types, Router
-from aiogram.filters import Command, CommandObject
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from packaging.version import Version
 
@@ -10,20 +10,13 @@ from core import access
 
 from .. import templates as templ
 from ..helpful import throw_float_message, do_auth
-from .setup import open_home
 
 
 router = Router()
 
 
 @router.message(Command("start"))
-async def handler_start(message: types.Message, state: FSMContext, command: CommandObject):
-    args = command.args or ""
-    private = message.chat.type == "private" # ссылку владельца в группе мог увидеть кто угодно
-    if private and args.startswith(access.OWNER_PREFIX) and access.claim_owner(message.from_user.id, args[len(access.OWNER_PREFIX):]):
-        await state.set_state(None)
-        return await open_home(message, state, welcome=True)
-    
+async def handler_start(message: types.Message, state: FSMContext):
     if not access.has_access(message):
         return await do_auth(message, state)
     

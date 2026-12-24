@@ -1,15 +1,12 @@
-import os
 import time
-import secrets
 import threading
 
 from settings import Settings as sett
-from data import Data as data, SYSTEM_DATA, OWNER_LINK
+from data import Data as data, SYSTEM_DATA
 
 
 REQUEST_COOLDOWN = 24 * 60 * 60
 CONFIRM_WORD = "подтверждаю"
-OWNER_PREFIX = "owner_"
 PUBLIC_COMMANDS = ("start", "restart")
 OWNER_COMMANDS = ("restart",)
 PUBLIC_CALLBACKS = ("destroy", "null_answer")
@@ -409,36 +406,20 @@ def add_signed_user(user_id: int) -> bool:
     return True
 
 
-def get_owner_code() -> str:
-    # код лежит в файле, а не в памяти: ссылку печатает `pluniversal setup`, а принимает уже запущенный сервис
-    os.makedirs(os.path.dirname(OWNER_LINK.path), exist_ok=True)
-    with data.edit("owner_link", SYSTEM_DATA) as link:
-        if not link.get("code"):
-            link["code"] = secrets.token_urlsafe(16)
-        return link["code"]
-
-
-def get_owner_link(bot_username: str) -> str:
-    return f"https://t.me/{bot_username}?start={OWNER_PREFIX}{get_owner_code()}"
-
-
-_claim_lock = threading.Lock()
-
-
-def claim_owner(user_id: int, code: str) -> bool:
-    # код одноразовый: двое с одной ссылкой одновременно владельцами не станут
-    with _claim_lock:
-        if get_signed_users():
+def claim_password_owner(user_id: int) -> bool:
+    # Atomically allow only the first password-authenticated user to claim ownership.
+    with sett.edit("config") as config:
+        users = config["telegram"]["bot"]["signed_users"]
+        if users:
             return False
-        link = data.get("owner_link", SYSTEM_DATA) or {}
-        if not link.get("code") or not secrets.compare_digest(str(link["code"]).encode(), (code or "").encode()):
-            return False
-        add_signed_user(user_id) # код гасит он, уже после записи владельца: не записался — ссылка работает дальше
-        return True
+        users.append(user_id)
+    forget_request(user_id)
+    data.set("owner_link", {}, SYSTEM_DATA)
+    return True
 
 
-def is_legacy_password_login() -> bool:
-    # бот настроили паролем на старой версии, но в ТГ так никто и не вошёл — пароль срабатывает один раз как ключ владельца
+def is_password_owner_login() -> bool:
+    # The configured password bootstraps the owner; access is bound to the Telegram ID afterward.
     config = sett.get("config")
     return not config["telegram"]["bot"]["signed_users"] and bool(config["telegram"]["bot"]["password"])
 

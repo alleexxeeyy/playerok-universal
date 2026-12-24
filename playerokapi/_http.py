@@ -29,8 +29,8 @@ from .errors import BotCheckError, NetworkError
 logger = getLogger("playerokapi")
 
 BASE_URL = "https://playerok.com"
-GRAPHQL_URL = f"{BASE_URL}/graphql"
-WS_URL = "wss://ws.playerok.com/graphql"
+GRAPHQL_URL = "https://public-api.playerok.com/v2/graphql"
+WS_URL = "wss://public-api.playerok.com/v2/graphql"
 
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 
@@ -471,7 +471,8 @@ class RequestGate:
 class Transport:
     def __init__(
         self,
-        cookies: dict[str, str],
+        cookies: dict[str, str] | None = None,
+        api_key: str | None = None,
         user_agent: str | None = None,
         proxy: str | None = None,
         timeout: float = 15,
@@ -486,7 +487,10 @@ class Transport:
         if min(max_concurrent_requests, retries, rate_limit_retries) < 1:
             raise ValueError("max_concurrent_requests, retries и rate_limit_retries должны быть не меньше 1")
 
-        self.cookies = cookies
+        self.api_key = api_key.strip() if api_key else ""
+        if self.api_key.startswith("Bearer "):
+            self.api_key = self.api_key.removeprefix("Bearer ").strip()
+        self.cookies = cookies or {}
         self.user_agent = user_agent or DEFAULT_USER_AGENT
         self.proxy = proxy
         self.timeout = timeout
@@ -523,13 +527,12 @@ class Transport:
         return "; ".join(f"{k}={v}" for k, v in self.cookies.items())
 
     def graphql_headers(self, operation: str) -> dict[str, str]:
-        return {
+        headers = {
             "accept-language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
             "access-control-allow-headers": "sentry-trace, baggage",
             "apollo-require-preflight": "true",
             "apollographql-client-name": "web",
             "content-type": "application/json",
-            "cookie": self.cookie_header,
             "priority": "u=1, i",
             "origin": BASE_URL,
             "referer": f"{BASE_URL}/",
@@ -551,6 +554,11 @@ class Transport:
             "x-timezone-offset": "-240",
             "x-apollo-operation-name": operation,
         }
+        if self.api_key:
+            headers["authorization"] = f"Bearer {self.api_key}"
+        else:
+            headers["cookie"] = self.cookie_header
+        return headers
 
     def _new_session(self) -> AsyncSession:
         return AsyncSession(
@@ -790,6 +798,8 @@ class Transport:
         return await self.request("POST", REFRESH_URL, headers=headers, inspect_body=False, notify_cookies=False)
 
     async def refresh_session(self, generation: int | None = None) -> str:
+        if self.api_key:
+            return "not-applicable"
         self._bind_loop()
         async with self._auth_lock:
             if generation is not None and generation != self.auth_generation:
@@ -852,6 +862,8 @@ class Transport:
         return status
 
     async def ensure_fresh_access(self) -> bool:
+        if self.api_key:
+            return False
         if not self.cookies.get("refresh") or _wall() < self._refresh_blocked_until:
             return False
         expires_at = self._access_expires_at

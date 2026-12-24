@@ -664,7 +664,8 @@ def create_pl_account() -> Account:
     api = sett.get("config")["playerok"]["api"]
     _pl_cookies_base = api["cookies"]
     account = Account(
-        cookies=api["cookies"],
+        cookies=None if api.get("api_key") else api["cookies"],
+        api_key=api.get("api_key"),
         user_agent=api["user_agent"],
         requests_timeout=api["requests_timeout"],
         proxy=normalize_proxy(api["proxy"]) or None,
@@ -906,30 +907,55 @@ def configure_telegram() -> str:
             time.sleep(delay)
 
 
-def print_owner_link(bot_username: str):
-    from core.access import get_signed_users, get_owner_link, is_legacy_password_login
+def print_owner_login():
+    from core.access import get_signed_users
 
     if get_signed_users():
         return
 
     from core.console import print_panel, flush_console
 
-    link = get_owner_link(bot_username)
+    password = sett.get("config")["telegram"]["bot"]["password"]
     body = (
-        f"Перейдите по ссылке ниже и нажмите «Запустить» — бот запомнит вас как владельца.\n"
-        f"{Fore.LIGHTBLACK_EX}Ссылка одноразовая. Дальше вся настройка — прямо в Telegram боте."
+        f"Откройте бота в Telegram и отправьте /start.\n"
+        f"{Fore.LIGHTBLACK_EX}Войдите по ключу-паролю из конфигурации."
     )
-    if is_legacy_password_login():
-        body += f"\n{Fore.LIGHTBLACK_EX}Или войдите в бота со своим старым паролем — сработает один раз."
-    # печатаем мимо логгера: latest.log пересылают разработчику, а по ссылке можно стать владельцем
-    print_panel(f"{Fore.CYAN}🔗 Откройте Telegram бота", body, color="bright_cyan", width=80)
-    flush_console() # консоль пишет свой поток — иначе ссылка встала бы над рамкой
-    print(f"\n  {Fore.LIGHTWHITE_EX}{link}{Fore.RESET}\n") # вне рамки: перенос внутри неё ломает копирование ссылки
+    print_panel(f"{Fore.CYAN}🔑 Вход по паролю", body, color="bright_cyan", width=80)
+    flush_console()
+    if password:
+        print(f"\n  {Fore.LIGHTWHITE_EX}Ключ-пароль задан в bot_settings/config.json{Fore.RESET}\n")
 
 
 def configure_config():
     bot_username = configure_telegram()
-    print_owner_link(bot_username)
+    if not sett.get("config")["telegram"]["bot"]["signed_users"]:
+        password = sett.get("config")["telegram"]["bot"]["password"]
+        if not is_password_valid(password or ""):
+            if sys.stdin.isatty():
+                from core.console import print_panel, print_line
+                while True:
+                    print_panel(
+                        f"{Fore.CYAN}🔑 Задайте пароль для входа",
+                        "Пароль привязывает владельца, который введёт его первым.",
+                        color="yellow", width=72
+                    )
+                    password = _read_console()
+                    if is_password_valid(password):
+                        with sett.edit("config") as config:
+                            config["telegram"]["bot"]["password"] = password
+                        print_line(f"{Fore.YELLOW}Пароль входа сохранён")
+                        break
+                    print_line(
+                        f"{Fore.LIGHTRED_EX}Пароль должен содержать 6–64 символа и не быть распространённым",
+                        logging.ERROR
+                    )
+            else:
+                password = os.environ.get("TELEGRAM_BOT_PASSWORD", "")
+                if not is_password_valid(password):
+                    _exit_not_configured("Не задан пароль входа Telegram бота.")
+                with sett.edit("config") as config:
+                    config["telegram"]["bot"]["password"] = password
+    print_owner_login()
     return bot_username
 
 
@@ -979,11 +1005,23 @@ def is_proxy_alive(proxy: str, url: str = "https://playerok.com", timeout: int =
         return False
 
 
+def normalize_api_key(value: str) -> str:
+    value = (value or "").strip()
+    if value.lower().startswith("bearer "):
+        value = value[7:].strip()
+    return value
+
+
+def check_api_key(value: str) -> bool:
+    value = normalize_api_key(value)
+    return bool(value) and len(value) <= 2048 and all(not ch.isspace() for ch in value)
+
+
 def diagnose_playerok() -> dict | None:
     api = sett.get("config")["playerok"]["api"]
 
-    if not api["cookies"]:
-        return {"code": "no_cookies", "text": "Не указаны Cookie-данные аккаунта Playerok", "transient": False}
+    if not api.get("api_key"):
+        return {"code": "no_api_key", "text": "Не указан API-ключ аккаунта Playerok", "transient": False}
 
     if api["proxy"] and not is_proxy_alive(api["proxy"]):
         return {"code": "proxy", "text": "Прокси для Playerok не отвечает", "transient": True}
@@ -994,6 +1032,12 @@ def diagnose_playerok() -> dict | None:
     except FutureTimeout:
         return {"code": "server", "text": f"Playerok не ответил за {DIAGNOSE_TIMEOUT} сек", "transient": True}
     except UnauthorizedError:
+        if api.get("api_key"):
+            return {
+                "code": "api_key",
+                "text": "Playerok не принял API-ключ — проверьте срок действия и отозван ли ключ",
+                "transient": False
+            }
         return {
             "code": "cookies",
             "text": "Playerok не принял Cookie-данные — скорее всего, они устарели. Скопируйте свежие из браузера, где вы вошли в аккаунт",

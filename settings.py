@@ -24,6 +24,7 @@ CONFIG = SettingsFile(
         "playerok": {
             "api": {
                 "cookies": "",
+                "api_key": "",
                 "user_agent": "",
                 "proxy": "",
                 "requests_timeout": 30,

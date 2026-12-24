@@ -87,15 +87,15 @@ async def callback_enter_cookies(callback: CallbackQuery, state: FSMContext):
     await state.set_state(states.SettingsStates.waiting_for_cookies)
     
     config = sett.get("config")
-    cookies = config["playerok"]["api"]["cookies"]
-    cookies = cookies[:30] + "*" * 10 if cookies else "❌ Не задано" # целиком куки — это доступ к аккаунту
+    api_key = config["playerok"]["api"].get("api_key", "")
+    masked_key = api_key[:8] + "*" * 10 if api_key else "❌ Не задан"
     
     await throw_float_message(
         state=state,
         message=callback.message,
         text=templ.auth_float_text(
-            f"🍪 Введите новые <b>Cookie-данные</b> вашего аккаунта:"
-            f"\n\n・ <b>Текущие:</b> <blockquote>{cookies}</blockquote>"
+            f"🔑 Введите новый <b>API-ключ</b> вашего аккаунта:"
+            f"\n\n・ <b>Текущий:</b> <blockquote>{masked_key}</blockquote>"
         ),
         reply_markup=templ.back_kb(calls.MenuNavigation(to="auth").pack()),
         callback=callback

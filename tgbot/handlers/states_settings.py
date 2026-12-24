@@ -40,6 +40,8 @@ from core.utils import restart
 from core.bootreport import set_marker
 from utils import (
     check_cookies,
+    check_api_key,
+    normalize_api_key,
     is_user_agent_valid,
     is_proxy_valid,
     is_proxy_working,
@@ -57,12 +59,13 @@ async def handler_waiting_for_cookies(message: types.Message, state: FSMContext)
     try:
         await state.set_state(None)
         
-        str_cookies = message.text
-        if not check_cookies(str_cookies):
-            raise Exception("❌ Неверные Cookie-данные. Убедитесь, что они указаны в формате Header String")
+        api_key = normalize_api_key(message.text)
+        if not check_api_key(api_key):
+            raise Exception("❌ Неверный API-ключ Playerok")
 
         with sett.edit("config") as config:
-            config["playerok"]["api"]["cookies"] = str_cookies
+            config["playerok"]["api"]["api_key"] = api_key
+            config["playerok"]["api"]["cookies"] = ""
 
         await throw_float_message(
             state=state,
@@ -100,17 +103,19 @@ async def handler_waiting_for_session_cookies(message: types.Message, state: FSM
         except Exception:
             pass
 
-    if not check_cookies(str_cookies):
+    api_key = normalize_api_key(str_cookies)
+    if not check_api_key(api_key):
         return await throw_float_message(
             state=state,
             message=message,
-            text=templ.setup_cookies_text(error="❌ Это не похоже на Cookie-данные Playerok — нужен формат Header String, в нём есть token=... или refresh=..."),
+            text=templ.setup_cookies_text(error="❌ Это не похоже на API-ключ Playerok"),
             reply_markup=templ.session_cookies_kb()
         )
 
     await state.set_state(None)
     with sett.edit("config") as config:
-        config["playerok"]["api"]["cookies"] = str_cookies
+        config["playerok"]["api"]["api_key"] = api_key
+        config["playerok"]["api"]["cookies"] = ""
 
     # сессия уже мёртвая, запущенный бот новые куки сам не подхватит — перезапускаем
     mess = await throw_float_message(

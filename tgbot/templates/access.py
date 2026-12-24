@@ -26,8 +26,8 @@ def user_title(user_id: int, username: str | None = None, name: str | None = Non
 def not_linked_text():
     return (
         "<b>🔒 Бот не привязан к владельцу</b>"
-        "\n\n<blockquote><b>(?)</b> Если это ваш бот — откройте ссылку, которую он показал в консоли при запуске. "
-        "Она одноразовая и делает вас владельцем.</blockquote>"
+        "\n\n<blockquote><b>(?)</b> Если это ваш бот — введите пароль входа, указанный при запуске "
+        "в bot_settings/config.json.</blockquote>"
     )
 
 

@@ -9,13 +9,14 @@ from .. import callback_datas as calls
 def auth_text():
     config = sett.get("config")
     
-    cookies = f"✅ Заданы ({len(config['playerok']['api']['cookies'])} симв.)" if config["playerok"]["api"]["cookies"] else "❌ Не задано"
+    api_key = config["playerok"]["api"].get("api_key")
+    key_status = f"✅ Задан ({len(api_key)} симв.)" if api_key else "❌ Не задан"
     user_agent = config["playerok"]["api"]["user_agent"] or "❌ Не задано"
     
     txt = textwrap.dedent(f"""
         <b>🔒 Авторизация</b>
 
-        <b>🍪 Cookie-данные:</b> {cookies}
+        <b>🔑 API-ключ:</b> {key_status}
         <b>🎩 User Agent:</b> {user_agent}
     """)
     return txt
@@ -24,11 +25,12 @@ def auth_text():
 def auth_kb():
     config = sett.get("config")
     
-    cookies = f"✅ Заданы ({len(config['playerok']['api']['cookies'])} симв.)" if config["playerok"]["api"]["cookies"] else "❌ Не задано"
+    api_key = config["playerok"]["api"].get("api_key")
+    key_status = f"✅ Задан ({len(api_key)} симв.)" if api_key else "❌ Не задан"
     user_agent = config["playerok"]["api"]["user_agent"] or "❌ Не задано"
     
     rows = [
-        [InlineKeyboardButton(text=f"🍪 Cookie-данные: {cookies}", callback_data="enter_cookies")],
+        [InlineKeyboardButton(text=f"🔑 API-ключ: {key_status}", callback_data="enter_cookies")],
         [InlineKeyboardButton(text=f"🎩 User Agent: {user_agent}", callback_data="enter_user_agent")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data=calls.MenuNavigation(to="default").pack())]
     ]

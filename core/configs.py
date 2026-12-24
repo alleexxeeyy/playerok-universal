@@ -29,6 +29,7 @@ SUPPORTED_EXTENSIONS = (".json", ".zip", ".rar")
 
 SECRET_PATHS = [
     ("playerok", "api", "cookies"),
+    ("playerok", "api", "api_key"),
     ("playerok", "api", "user_agent"),
     ("playerok", "api", "proxy"),
     ("telegram", "api", "token"),

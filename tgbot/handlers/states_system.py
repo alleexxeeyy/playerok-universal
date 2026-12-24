@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 from aiogram import types, Router, F
 from aiogram.fsm.context import FSMContext
 from aiogram.filters import StateFilter
@@ -31,10 +32,15 @@ async def _render_signed_users(message: types.Message, state: FSMContext, page: 
 async def handler_waiting_for_password(message: types.Message, state: FSMContext):
     await state.set_state(None)
 
-    if not access.is_legacy_password_login(): # вход по паролю отключён — владелец уже есть
+    if not access.is_password_owner_login(): # вход по паролю доступен только до привязки владельца
         return await do_auth(message, state)
 
-    if message.text != sett.get("config")["telegram"]["bot"]["password"]:
+    password = sett.get("config")["telegram"]["bot"]["password"]
+    if not secrets.compare_digest(message.text.encode("utf-8"), password.encode("utf-8")):
+        try:
+            await message.delete()
+        except Exception:
+            pass
         await asyncio.sleep(2) # тормозим перебор пароля
         await state.set_state(states.SystemStates.waiting_for_password)
         return await throw_float_message(
@@ -44,7 +50,12 @@ async def handler_waiting_for_password(message: types.Message, state: FSMContext
             reply_markup=templ.destroy_kb()
         )
 
-    access.add_signed_user(message.from_user.id)
+    if not access.claim_password_owner(message.from_user.id):
+        return await do_auth(message, state)
+    try:
+        await message.delete()
+    except Exception:
+        pass
     await open_home(message, state, welcome=True)
 
 

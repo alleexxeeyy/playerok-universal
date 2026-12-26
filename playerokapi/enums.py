@@ -296,6 +296,8 @@ class GameCategoryOptionTypes(Enum):
     """Выбор типа."""
     SWITCH = 1
     """Переключатель."""
+    RANGE = 2
+    """Диапазон значений."""
 
 
 class GameCategoryDataFieldTypes(Enum):
@@ -323,6 +325,8 @@ class GameCategoryAutoConfirmPeriods(Enum):
     """Два дня."""
     SEVEN_DAYS = 1
     """Семь дней."""
+    FIFTEEN_DAYS = 2
+    """Пятнадцать дней."""
 
 
 class GameCategoryInstructionTypes(Enum):

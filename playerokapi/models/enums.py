@@ -270,6 +270,8 @@ class GameCategoryOptionType(StrEnum):
     """Выбор типа."""
     SWITCH = "SWITCH"
     """Переключатель."""
+    RANGE = "RANGE"
+    """Диапазон значений."""
 
 
 class GameCategoryDataFieldType(StrEnum):
@@ -297,6 +299,8 @@ class GameCategoryAutoConfirmPeriod(StrEnum):
     """Два дня."""
     SEVEN_DAYS = "SEVEN_DAYS"
     """Семь дней."""
+    FIFTEEN_DAYS = "FIFTEEN_DAYS"
+    """Пятнадцать дней."""
 
 
 class GameCategoryInstructionType(StrEnum):

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Any
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from .base import PlayerokModel, Tolerant
 from .enums import DealDirection, DealStatus
@@ -15,6 +15,11 @@ from .users import UserProfile
 if TYPE_CHECKING:
     from .chats import Chat
     from .reviews import Review
+
+
+def _problem(value: Any) -> bool:
+    # непонятное значение считаем проблемой: выдать товар по спорной сделке хуже, чем не выдать
+    return value if isinstance(value, bool) else str(value).lower() not in ("false", "0")
 
 
 class DealConfirmationRestrictionTexts(PlayerokModel):
@@ -88,7 +93,7 @@ class Deal(PlayerokModel):
     """ Направление сделки (покупка/продажа). """
     obtaining: str | None = None
     """ Получение сделки. """
-    has_problem: bool | None = None
+    has_problem: Annotated[bool | None, BeforeValidator(_problem)] = None
     """ Есть ли проблема в сделке. """
     report_problem_enabled: bool | None = None
     """ Включено ли обжалование проблемы. """

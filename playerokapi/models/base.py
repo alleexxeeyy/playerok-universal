@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 from logging import getLogger
 from typing import Annotated, Any, Generic, Optional, TypeVar
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
     ValidationError,
     ValidationInfo,
     ValidatorFunctionWrapHandler,
@@ -22,6 +26,7 @@ T = TypeVar("T")
 
 _reported: set[tuple] = set()
 _MAX_REPORTED = 1000
+_unparsed: ContextVar[list[str] | None] = ContextVar("unparsed", default=None)
 
 
 def _describe(error: ValidationError) -> str:
@@ -30,23 +35,39 @@ def _describe(error: ValidationError) -> str:
     return f"{first.get('type')} в {loc}"
 
 
+def _report(field: str, value: Any, error: ValidationError, default: Any = None):
+    if isinstance(value, str) and len(value) <= 64:
+        key = (field, value)
+        shown = repr(value)
+    else:
+        key = (field, type(value).__name__, _describe(error))
+        shown = f"{type(value).__name__} ({_describe(error)})"
+    if key not in _reported and len(_reported) < _MAX_REPORTED:
+        _reported.add(key)
+        logger.debug(f"Не удалось разобрать поле {field}: {shown}, будет {default!r}")
+
+
 def _or_none(value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo) -> Any:
     try:
         return handler(value)
     except ValidationError as e:
-        if isinstance(value, str) and len(value) <= 64:
-            key = (info.field_name, value)
-            shown = repr(value)
-        else:
-            key = (info.field_name, type(value).__name__, _describe(e))
-            shown = f"{type(value).__name__} ({_describe(e)})"
-        if key not in _reported and len(_reported) < _MAX_REPORTED:
-            _reported.add(key)
-            logger.debug(f"Не удалось разобрать поле {info.field_name}: {shown}, будет None")
+        _report(info.field_name, value, e)
         return None
 
 
 Tolerant = Annotated[Optional[T], WrapValidator(_or_none)]
+
+
+def _to_text(value: Any) -> Any:
+    # у переключателей Playerok присылает true/false, у выбора нескольких значений — список
+    if isinstance(value, bool):
+        return "Да" if value else "Нет"
+    if isinstance(value, list) and all(isinstance(v, (str, int, float)) for v in value):
+        return ", ".join(str(_to_text(v)) for v in value)
+    return value
+
+
+Text = Annotated[Optional[str], BeforeValidator(_to_text)]
 
 
 class PlayerokModel(BaseModel):
@@ -58,6 +79,29 @@ class PlayerokModel(BaseModel):
         use_attribute_docstrings=True,
     )
 
+    _unparsed_fields: tuple[str, ...] = PrivateAttr(())
+
+    @property
+    def unparsed_fields(self) -> tuple[str, ...]:
+        """ Поля объекта и вложенных в него, которые Playerok прислал в неожиданном виде: их значения потеряны. """
+        return self._unparsed_fields
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _collect_unparsed(cls, data: Any, handler: ModelWrapValidatorHandler) -> Any:
+        token = _unparsed.set([])
+        try:
+            obj = handler(data)
+            fields = _unparsed.get()
+        finally:
+            _unparsed.reset(token)
+        if fields:
+            obj._unparsed_fields = tuple(fields)
+            outer = _unparsed.get()
+            if outer is not None:
+                outer += fields
+        return obj
+
     @model_validator(mode="before")
     @classmethod
     def _drop_nulls(cls, data: Any) -> Any:
@@ -67,6 +111,26 @@ class PlayerokModel(BaseModel):
                 for k, v in data.items() if v is not None
             }
         return data
+
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _keep_the_rest(cls, value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo) -> Any:
+        # Playerok меняет типы полей без предупреждения: теряем только само поле, а не весь товар или сделку
+        try:
+            return handler(value)
+        except ValidationError as e:
+            fields = _unparsed.get()
+            if fields is not None:
+                fields.append(info.field_name)
+            default = cls.model_fields[info.field_name].get_default(call_default_factory=True)
+            if not isinstance(value, list) or not isinstance(default, list):
+                _report(info.field_name, value, e, default)
+                return default
+            kept = []
+            for element in value:
+                try: kept += handler([element])
+                except ValidationError as error: _report(info.field_name, element, error)
+            return kept
 
 
 class PageInfo(PlayerokModel):

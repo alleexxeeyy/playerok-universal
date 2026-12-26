@@ -5,7 +5,7 @@ from typing import Annotated, Any, Union
 
 from pydantic import Field, PlainValidator, SerializeAsAny
 
-from .base import PlayerokModel, Tolerant
+from .base import PlayerokModel, Text, Tolerant
 from .common import FileObject, Moderator
 from .enums import ItemLogEvent, ItemStatus, PriorityType, UserType
 from .finance import Transaction
@@ -65,7 +65,7 @@ class ItemCharacteristic(PlayerokModel):
 
     label: str | None = None
     """ Название характеристики. """
-    value: str | None = None
+    value: Text = None
     """ Значение характеристики. """
 
 

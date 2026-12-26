@@ -598,7 +598,8 @@ class PlayerokBot(LegacyApi):
 
     def bump_item(self, item: ItemProfile | MyItem, reason: str | None = None):
         try:
-            name_frmtd = item.name[:32] + ("..." if len(item.name) > 32 else "")
+            name = item.name or "Без названия"
+            name_frmtd = name[:32] + ("..." if len(name) > 32 else "")
 
             if self.is_bump_item_matched(item):
                 client = self._sync()
@@ -968,7 +969,8 @@ class PlayerokBot(LegacyApi):
 
     def restore_item(self, item: Item | MyItem | ItemProfile):
         try:
-            name_frmtd = item.name[:32] + ("..." if len(item.name) > 32 else "")
+            name = item.name or "Без названия"
+            name_frmtd = name[:32] + ("..." if len(name) > 32 else "")
             
             restore_config = sett.get("config")["playerok"]["auto_restore_items"]
             bindings = sett.get("auto_restore_items")
@@ -1017,6 +1019,16 @@ class PlayerokBot(LegacyApi):
                         return
                     # товар уже пересоздавали — иначе наплодим дублей
                     if item.id in self.recreated_items:
+                        return
+                    # копия вышла бы без описания, картинок или данных, а оригинал бот потом удаляет
+                    lost = getattr(item, "unparsed_fields", ())
+                    if lost:
+                        logger.warning(
+                            f"{Fore.LIGHTWHITE_EX}«{name_frmtd}» {Fore.WHITE}— "
+                            f"{Fore.LIGHTYELLOW_EX}не пересоздаю: Playerok прислал товар в неожиданном виде "
+                            f"{Fore.WHITE}(поля: {', '.join(lost)}). Выставьте его вручную"
+                        )
+                        self._restore_skips[item.id] = (sig, time.time())
                         return
 
                     reserved = self.reserve_item_data(item)
